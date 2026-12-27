@@ -1,0 +1,16 @@
+# Compiled output
+build/
+cmake-build-*/
+
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
+xcuserdata/
+CMakeUserPresets.json
+
+# Python
+__pycache__/
+*.pyc
