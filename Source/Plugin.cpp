@@ -4,13 +4,14 @@
 static const juce::StringArray methodNames { "Resonators", "Mass-spring", "Waveguide" };
 static const juce::StringArray moleculeNames { "Graphene sheet", "Buckyball", "Nanotube", "Helicene", "Polymer chain", "Lysozyme protein" };
 
+// The six molecules as pure shapes (all atoms and bonds alike), then the same six with real masses and bond strengths.
 static const std::vector<mol::Molecule>& molecules()
 {
     static const auto all = []
     {
-        std::vector<mol::Molecule> v (6); int k = 0;
+        std::vector<mol::Molecule> v (12); size_t k = 0;
         for (auto* d : { BinaryData::graphene_mol, BinaryData::buckyball_mol, BinaryData::nanotube_mol,
-                         BinaryData::helicene_mol, BinaryData::chain_mol, BinaryData::lysozyme_mol }) v[(size_t) k++].load (d);
+                         BinaryData::helicene_mol, BinaryData::chain_mol, BinaryData::lysozyme_mol }) { v[k].load (d, false); v[k + 6].load (d, true); ++k; }
         return v;
     }();
     return all;
@@ -22,9 +23,9 @@ public:
     Processor() : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo())), state (*this, nullptr, "state", layout())
     {
         molecules();
-        for (auto* id : { "method", "molecule", "strike", "listen", "decay", "damping", "hardness", "gain" }) raw[id] = state.getRawParameterValue (id);
+        for (auto* id : { "method", "molecule", "strike", "listen", "decay", "damping", "hardness", "gain", "realAtoms" }) raw[id] = state.getRawParameterValue (id);
         method = raw["method"]; molecule = raw["molecule"]; strike = raw["strike"]; listen = raw["listen"];
-        decay = raw["decay"]; damping = raw["damping"]; hardness = raw["hardness"]; gain = raw["gain"];
+        decay = raw["decay"]; damping = raw["damping"]; hardness = raw["hardness"]; gain = raw["gain"]; realAtoms = raw["realAtoms"];
     }
     static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     {
@@ -33,7 +34,8 @@ public:
         return { std::make_unique<C> (ID { "method", 1 }, "Method", methodNames, 0), std::make_unique<C> (ID { "molecule", 1 }, "Molecule", moleculeNames, 5),
                  std::make_unique<F> (ID { "strike", 1 }, "Strike", R (0, 1), 0.12f), std::make_unique<F> (ID { "listen", 1 }, "Listen", R (0, 1), 1.0f),
                  std::make_unique<F> (ID { "decay", 1 }, "Decay", dec, 1.5f), std::make_unique<F> (ID { "damping", 1 }, "Damping", R (0, 1), 0.2f),
-                 std::make_unique<F> (ID { "hardness", 1 }, "Hardness", R (0, 1), 0.5f), std::make_unique<F> (ID { "gain", 1 }, "Gain", R (-40, 6), 0.f) };
+                 std::make_unique<F> (ID { "hardness", 1 }, "Hardness", R (0, 1), 0.5f), std::make_unique<F> (ID { "gain", 1 }, "Gain", R (-40, 6), 0.f),
+                 std::make_unique<juce::AudioParameterBool> (ID { "realAtoms", 1 }, "Real atoms", true) };
     }
     void prepareToPlay (double sr, int) override
     {
@@ -57,7 +59,7 @@ public:
             {
                 mol::Settings s; s.method = (int) method->load(); s.strike = strike->load(); s.listen = listen->load();
                 s.decay = decay->load(); s.damping = damping->load(); s.hardness = hardness->load();
-                const int which = (int) molecule->load(); const auto& m3 = molecules()[(size_t) which];
+                const int which = (int) molecule->load() + (realAtoms->load() > 0.5f ? 6 : 0); const auto& m3 = molecules()[(size_t) which];
                 mol::Strike hit; hit.f0 = synth.noteOn (m3, s, msg.getNoteNumber(), msg.getFloatVelocity());
                 hit.molecule = which; hit.atom = m3.atomAt (s.strike); hit.velocity = msg.getFloatVelocity(); hit.settings = s;
                 hit.seconds = juce::Time::getMillisecondCounterHiRes() * 0.001; strikes.push (hit);
@@ -91,7 +93,7 @@ public:
     StrikeQueue strikes; // for the picture
 private:
     std::map<juce::String, std::atomic<float>*> raw;
-    std::atomic<float> *method, *molecule, *strike, *listen, *decay, *damping, *hardness, *gain;
+    std::atomic<float> *method, *molecule, *strike, *listen, *decay, *damping, *hardness, *gain, *realAtoms;
     juce::SmoothedValue<float> level;
     mol::Synth synth;
 };

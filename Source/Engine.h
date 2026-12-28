@@ -20,17 +20,30 @@ struct Molecule
 {
     int n = 0, e = 0, m = 0;                 // atoms, directed bonds, modes
     std::vector<int> src, dst, rev, first;   // directed bonds sorted by src; rev = the opposite direction
-    std::vector<float> xyz, lam, V, theta, W; // V, W are [atom * m + mode]
-    float lamMax = 0;
+    std::vector<int> element;                // index into C H N O S P
+    std::vector<float> xyz, mass, k, lam, V; // k = bond strengths; V is [atom * m + mode]
+    float lamMax = 0, massTotal = 0;
+    // Waveguide: each junction's share of every bond, plus a stub (a delay line back to itself) that supplies the
+    // rest of the atom's mass. With these weights its vibrations have exactly the same shapes as the masses and springs.
+    std::vector<float> share, stub; float c = 1;
+    float theta (int mode) const { return 2 * std::asin (std::sqrt (std::min (1.f, lam[(size_t) mode] / (2 * c)))); }
 
-    void load (const void* data)
+    void load (const void* data, bool realAtoms)
     {
         auto* p = static_cast<const char*> (data);
         auto get = [&p] (auto& v, size_t count) { v.resize (count); std::memcpy (v.data(), p, count * 4); p += count * 4; };
         std::vector<int> h; get (h, 2); n = h[0]; e = h[1]; m = n - 1;
-        get (src, (size_t) e); get (dst, (size_t) e); get (xyz, (size_t) n * 3);
-        get (lam, (size_t) m); get (V, (size_t) n * m); get (theta, (size_t) m); get (W, (size_t) n * m);
-        lamMax = lam.back();
+        get (src, (size_t) e); get (dst, (size_t) e); get (element, (size_t) n); get (xyz, (size_t) n * 3);
+        for (int set = 0; set <= (realAtoms ? 1 : 0); ++set)
+        {
+            get (mass, (size_t) n); get (k, (size_t) e); get (lam, (size_t) m); get (V, (size_t) n * m);
+        }
+        lamMax = lam.back(); massTotal = 0; for (float x : mass) massTotal += x;
+        std::vector<float> pull ((size_t) n, 0.f); for (size_t q = 0; q < (size_t) e; ++q) pull[(size_t) src[q]] += k[q];
+        c = 0; for (size_t j = 0; j < (size_t) n; ++j) c = std::max (c, pull[j] / mass[j]);
+        share.resize ((size_t) e); stub.resize ((size_t) n);
+        for (size_t q = 0; q < (size_t) e; ++q) share[q] = k[q] / (c * mass[(size_t) src[q]]);
+        for (size_t j = 0; j < (size_t) n; ++j) stub[j] = std::max (0.f, 1 - pull[j] / (c * mass[j]));
         first.assign ((size_t) n + 1, 0);
         for (int s : src) ++first[(size_t) s + 1];
         for (int i = 0; i < n; ++i) first[(size_t) i + 1] += first[(size_t) i];
@@ -39,7 +52,6 @@ struct Molecule
             for (int b = first[(size_t) dst[(size_t) a]]; b < first[(size_t) dst[(size_t) a] + 1]; ++b)
                 if (dst[(size_t) b] == src[(size_t) a]) rev[(size_t) a] = b;
     }
-    int degree (int i) const { return first[(size_t) i + 1] - first[(size_t) i]; }
     int atomAt (float pos) const { return std::clamp ((int) std::lround (pos * (float) (n - 1)), 0, n - 1); }
 };
 
@@ -66,8 +78,8 @@ public:
     void allocate (int maxAtoms, int maxBonds)
     {
         a.assign ((size_t) maxAtoms, 0); b = c = d = g = a;
-        ring.assign ((size_t) ringSize * (size_t) maxBonds, 0);
-        in.assign ((size_t) maxBonds, 0);
+        ring.assign ((size_t) ringSize * (size_t) (maxBonds + maxAtoms), 0);
+        in.assign ((size_t) (maxBonds + maxAtoms), 0);
     }
     bool active() const { return mol != nullptr; }
     void stop() { mol = nullptr; last = 0; }
@@ -103,7 +115,7 @@ public:
     {
         if (method == Modal) return m.m * sr * 0.4e-9;
         if (method == MassSpring) return m.e * sr * springSteps (m, f0, sr) * 0.7e-9;
-        const double th = m.theta[0]; return m.e * std::max (2.0, std::ceil (th * sr / (2 * pi * f0))) * 2 * pi * f0 / th * 1.0e-9;
+        const double th = m.theta (0); return (m.e + m.n) * std::max (2.0, std::ceil (th * sr / (2 * pi * f0))) * 2 * pi * f0 / th * 1.0e-9;
     }
     double share = 0;
 
@@ -121,16 +133,16 @@ private:
     float normalise (double f0) const
     {
         const bool wg = method == Waveguide; const int m = mol->m;
-        const float* Vi = (wg ? mol->W : mol->V).data() + i * m; const float* Vo = (wg ? mol->W : mol->V).data() + o * m;
-        const double w1 = 2 * pi * f0 / sr, scale = wg ? std::sqrt ((double) mol->degree (i) / mol->degree (o)) : 1.0;
+        const float* Vi = mol->V.data() + i * m; const float* Vo = mol->V.data() + o * m;
+        const double w1 = 2 * pi * f0 / sr;
         double sum = 0, floor = 0;
         for (int k = 0; k < m; ++k)
         {
-            const double r = wg ? mol->theta[(size_t) k] / mol->theta[0] : std::sqrt (mol->lam[(size_t) k] / mol->lam[0]);
+            const double r = wg ? mol->theta (k) / mol->theta (0) : std::sqrt (mol->lam[(size_t) k] / mol->lam[0]);
             const double w = w1 * r; if (w > 0.9 * pi) continue;
             const double x = f0 * r * pulseSeconds;  // spectrum of the raised-cosine pulse
             const double G = pulseSeconds * sr * 0.5 * strikeSpectrum (x);
-            const double q = G / (wg ? w : std::sin (w)); sum += std::pow (Vi[k] * Vo[k] * scale * q, 2.0); floor += std::pow (q / mol->n, 2.0);
+            const double q = G / (wg ? w : std::sin (w)); sum += std::pow (Vi[k] * Vo[k] * q, 2.0); floor += std::pow (q / mol->massTotal, 2.0);
         }
         return (float) (0.2 / std::sqrt (std::max (sum, 0.05 * floor) + 1e-30)); // floor: don't boost near-silent positions
     }
@@ -180,20 +192,21 @@ private:
     float tickSprings()
     {
         const int n = mol->n; const int* fst = mol->first.data(); const int* dst = mol->dst.data();
+        const float* K = mol->k.data(); const float* M = mol->mass.data();
         for (int s = 0; s < os; ++s, ++sub)
         {
-            // a = position, b = movement per step, c = previous network force. L(u) = degree * u - sum of neighbours.
+            // a = position, b = movement per step, c = previous network force. L(u) = pull from the neighbours / mass.
             // Storing movement rather than the previous position keeps float rounding from building up.
             const float F = (float) (pulse (sub / (sr * os)) / ((double) os * os));
             float* u = a.data(); float* __restrict v = b.data(); float* Lp = c.data(); float* L = d.data();
             for (int j = 0; j < n; ++j)
             {
-                float sum = 0; for (int q = fst[j]; q < fst[j + 1]; ++q) sum += u[j] - u[dst[q]];
-                L[j] = sum;
+                float sum = 0; for (int q = fst[j]; q < fst[j + 1]; ++q) sum += K[q] * (u[j] - u[dst[q]]);
+                L[j] = sum / M[j];
             }
-            const float mean = F / (float) n; // no net push, so the molecule rings instead of drifting away
+            const float mean = F / mol->massTotal; // no net push, so the molecule rings instead of drifting away
             for (int j = 0; j < n; ++j) v[j] += kLp * Lp[j] - kL * L[j] - kD * v[j] - mean;
-            v[i] += F;
+            v[i] += F / M[i];
             for (int j = 0; j < n; ++j) u[j] += v[j];
             std::swap (c, d);
         }
@@ -204,18 +217,18 @@ private:
     void startWaveguide (double f0)
     {
         // The network runs at its own clock, chosen so a whole number of ticks per bond gives exact tuning.
-        const double th = mol->theta[0];
+        const double th = mol->theta (0);
         D = std::clamp ((int) std::ceil (th * sr / (2 * pi * f0)), 2, ringSize - 4);
         const double rate = D * 2 * pi * f0 / th; ticks = rate / sr; tickLen = 1 / rate;
         const double w1 = 2 * pi * f0 / rate, hop = D / rate;
         gain = (float) std::exp (-s0 * (1 - hf) * hop);
         fir = (float) std::min (0.25, s0 * hf * hop / (w1 * w1));  // linear-phase lowpass, never above unity gain
-        std::fill_n (ring.begin(), (size_t) ringSize * (size_t) mol->e, 0.f);
+        std::fill_n (ring.begin(), (size_t) ringSize * (size_t) (mol->e + mol->n), 0.f);
         w = 0; phase = 0; integ = 0; hist.fill (0);
     }
     float networkTick()
     {
-        const int E = mol->e, n = mol->n; const int mask = ringSize - 1;
+        const int B = mol->e, n = mol->n, E = B + n; /* bonds, then one stub per atom */ const int mask = ringSize - 1;
         const float* r0 = ring.data() + (size_t) ((w - D + 1) & mask) * (size_t) E;
         const float* r1 = ring.data() + (size_t) ((w - D) & mask) * (size_t) E;
         const float* r2 = ring.data() + (size_t) ((w - D - 1) & mask) * (size_t) E;
@@ -223,16 +236,18 @@ private:
         const int* rev = mol->rev.data(); const int* fst = mol->first.data();
         const float mid = gain * (1 - 2 * fir), side = gain * fir;
         const float F = (float) (pulse (w * tickLen) / ticks * D * 0.5); // D/2: each bond only passes the strike on once per D ticks
-        const float mean = F * (float) mol->degree (i) / (float) E;
+        const float mean = F / mol->massTotal, kick = F / mol->mass[(size_t) i];
+        const float* share = mol->share.data(); const float* stub = mol->stub.data();
         float result = 0;
         float* __restrict x = in.data();
         for (int q = 0; q < E; ++q) x[q] = mid * r1[q] + side * (r0[q] + r2[q]);
         for (int j = 0; j < n; ++j)
         {
-            const int s = fst[j], t = fst[j + 1]; float sum = 0;
-            for (int q = s; q < t; ++q) sum += x[rev[q]];
-            const float vel = 2 * sum / (float) (t - s) + (j == i ? F : 0.f) - mean;
+            const int s = fst[j], t = fst[j + 1]; float sum = stub[j] * x[B + j];
+            for (int q = s; q < t; ++q) sum += share[q] * x[rev[q]];
+            const float vel = 2 * sum + (j == i ? kick : 0.f) - mean;
             for (int q = s; q < t; ++q) now[q] = vel - x[rev[q]];
+            now[B + j] = vel - x[B + j];
             if (j == o) result = vel;
         }
         ++w;
@@ -261,7 +276,7 @@ class Synth
 {
 public:
     static constexpr int numVoices = 6;
-    static constexpr double cpuBudget = 0.5; // of one core, across all voices
+    static constexpr double cpuBudget = 0.6; // of one core, across all voices
     void prepare (double sampleRate, const std::vector<Molecule>& molecules)
     {
         sr = sampleRate; int n = 1, e = 1; for (auto& m : molecules) { n = std::max (n, m.n); e = std::max (e, m.e); }

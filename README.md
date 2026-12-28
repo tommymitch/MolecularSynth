@@ -7,8 +7,10 @@ One instrument, three ways of sounding the same molecule (`Source/Engine.h`): re
     cmake -B build -DJUCE_PATH=/path/to/JUCE      # defaults to ~/Development/Libs/JUCE
     cmake --build build -j8                       # app, AU and VST3 in build/MolecularSynth_artefacts/Release
 
+- **Real atoms** uses atomic masses and AMBER ff99SB bond strengths; off, every atom and bond is alike and only shape matters.
+  It changes helicene (carbon and hydrogen) and lysozyme (nitrogen, carbon, sulphur). The all-carbon molecules sound the same either way.
 - Settings apply from the next note; gain applies immediately.
-- Notes that would need more than about half a CPU core play an octave down (highest notes on lysozyme with the waveguide).
+- Notes that would need more than about 60% of a CPU core play an octave down (highest notes on lysozyme with the waveguide).
 - Picture (`Source/MoleculeView.h`, `Source/Vibration.h`): drag to turn, scroll to zoom. Pink and green are opposite directions of movement.
   It is driven by the resonances, slowed so the lowest is 0.7 Hz (those that would show above 12 Hz are left out) and faded in real time. "Move atoms" directions are illustrative.
 - `Tools/make_molecules.py <pdb folder> Resources` rebuilds the molecule data (needs numpy, scipy).

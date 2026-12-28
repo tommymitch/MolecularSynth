@@ -19,18 +19,22 @@ class MoleculeView : public juce::Component, private juce::Timer
 public:
     static inline const juce::Colour ink { 0xff14181d }, bondColour { 0xff7d8a98 }, atomColour { 0xffc4ccd4 },
         strikeColour { 0xffff9f43 }, listenColour { 0xff4fc3f7 }, plusColour { 0xffff3d9a }, minusColour { 0xff35e08a };
+    static inline const std::array<juce::Colour, 6> elementColours { atomColour, juce::Colour (0xffffffff), juce::Colour (0xff5b7cff), // C H N O S P
+                                                                    juce::Colour (0xffff5544), juce::Colour (0xffffd93b), juce::Colour (0xffff8c1a) };
 
     MoleculeView (juce::AudioProcessorValueTreeState& s, StrikeQueue& q, const std::vector<mol::Molecule>& all) : state (s), queue (q), molecules (all)
     {
-        setComponentID ("moleculeView"); setOpaque (true); makeBalls();
+        setComponentID ("moleculeView"); setOpaque (true);
         for (mol::Strike old; queue.pop (old);) {} // ignore anything played while the window was closed
-        for (auto* b : std::initializer_list<juce::Button*> { &reset, &move }) addAndMakeVisible (b);
+        for (auto* b : std::initializer_list<juce::Button*> { &reset, &move, &real }) addAndMakeVisible (b);
+        realLink = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "realAtoms", real);
+        real.setTooltip ("On: real atomic masses and bond strengths. Off: shape only.");
         reset.onClick = [this] { turn = start(); zoom = 1; repaint(); };
         move.setToggleState (state.state.getProperty ("moveAtoms", false), juce::dontSendNotification);
         move.onClick = [this] { state.state.setProperty ("moveAtoms", move.getToggleState(), nullptr); repaint(); };
         startTimerHz (60);
     }
-    void resized() override { auto r = getLocalBounds().reduced (6).removeFromTop (24); reset.setBounds (r.removeFromRight (90)); move.setBounds (r.removeFromLeft (120)); }
+    void resized() override { auto r = getLocalBounds().reduced (6).removeFromTop (24); reset.setBounds (r.removeFromRight (90)); real.setBounds (r.removeFromLeft (110)); move.setBounds (r.removeFromLeft (120)); }
 
     void paint (juce::Graphics& g) override
     {
@@ -54,7 +58,7 @@ public:
             else
             {
                 const auto& p = pts[(size_t) id];
-                g.drawImage (ball (u[(size_t) id], p.fog), juce::Rectangle<float> (2 * p.radius, 2 * p.radius).withCentre (p.pos));
+                g.drawImage (ball (m.element[(size_t) id], u[(size_t) id], p.fog), juce::Rectangle<float> (2 * p.radius, 2 * p.radius).withCentre (p.pos));
             }
         }
         ring (g, pts[(size_t) ear], listenColour, 7); ring (g, pts[(size_t) hit], strikeColour, 4); // always visible, even from behind
@@ -117,7 +121,7 @@ private:
     }
     static double now() { return juce::Time::getMillisecondCounterHiRes() * 0.001; }
     float value (const char* id) const { return state.getRawParameterValue (id)->load(); }
-    const mol::Molecule& current() const { return molecules[(size_t) value ("molecule")]; }
+    const mol::Molecule& current() const { return molecules[(size_t) value ("molecule") + (value ("realAtoms") > 0.5f ? 6 : 0)]; }
     int strikeAtom() const { return current().atomAt (value ("strike")); }
     int listenAtom() const { return current().atomAt (value ("listen")); }
 
@@ -127,14 +131,14 @@ private:
     {
         const float r = p.radius + gap; g.setColour (c); g.drawEllipse (juce::Rectangle<float> (2 * r, 2 * r).withCentre (p.pos), 2.5f);
     }
-    void makeBalls() // shaded spheres, drawn once and reused
+    void makeBalls (size_t element) // shaded spheres, drawn the first time each element appears
     {
         const int size = 48; const auto rgb = [] (juce::Colour c, float l) { return c.withMultipliedBrightness (l); };
         for (int f = 0; f < fogSteps; ++f) for (int k = -glowSteps; k <= glowSteps; ++k)
         {
             juce::Image im (juce::Image::ARGB, size, size, true);
             { juce::Image::BitmapData px (im, juce::Image::BitmapData::writeOnly);
-              const float amount = (float) std::abs (k) / glowSteps; const auto base = atomColour.interpolatedWith (k > 0 ? plusColour : minusColour, amount);
+              const float amount = (float) std::abs (k) / glowSteps; const auto base = elementColours[element].interpolatedWith (k > 0 ? plusColour : minusColour, amount);
               for (int y = 0; y < size; ++y) for (int x = 0; x < size; ++x)
               {
                   const float dx = ((float) x + .5f) / (size / 2) - 1, dy = ((float) y + .5f) / (size / 2) - 1, d = std::sqrt (dx * dx + dy * dy); if (d >= 1) continue;
@@ -142,13 +146,14 @@ private:
                   auto c = rgb (base, juce::jmap (light, 0.3f + 0.5f * amount, 1.f)).interpolatedWith (juce::Colours::white, 0.6f * std::pow (light, 24.f)); // lit atoms shine even in shadow
                   px.setPixelColour (x, y, fogged (c, (float) (f + 1) / fogSteps).withAlpha (juce::jlimit (0.f, 1.f, (1 - d) * size / 4)));
               } }
-            balls.push_back (im);
+            balls[element].push_back (im);
         }
     }
-    const juce::Image& ball (float amount, float fog) const
+    const juce::Image& ball (int element, float amount, float fog)
     {
+        auto& set = balls[(size_t) element]; if (set.empty()) makeBalls ((size_t) element);
         const float t = std::tanh (1.4f * std::abs (amount)); const int k = juce::roundToInt ((amount < 0 ? -t : t) * glowSteps), f = juce::jlimit (0, fogSteps - 1, juce::roundToInt (fog * fogSteps) - 1);
-        return balls[(size_t) (f * (2 * glowSteps + 1) + k + glowSteps)];
+        return set[(size_t) (f * (2 * glowSteps + 1) + k + glowSteps)];
     }
     void project()
     {
@@ -173,7 +178,7 @@ private:
             }
             const auto& t = turn; const float X = t[0]*x[0]+t[1]*x[1]+t[2]*x[2], Y = t[3]*x[0]+t[4]*x[1]+t[5]*x[2], Z = t[6]*x[0]+t[7]*x[1]+t[8]*x[2];
             const float near = 3 * size / (3 * size - Z); auto& p = pts[j];
-            p.pos = { c.x + X * scale * near, c.y + Y * scale * near }; p.depth = Z; p.radius = juce::jmax (1.8f, 0.3f * bond * scale * near);
+            p.pos = { c.x + X * scale * near, c.y + Y * scale * near }; p.depth = Z; p.radius = juce::jmax (1.8f, (m.element[j] == 1 ? 0.2f : m.element[j] >= 4 ? 0.4f : 0.3f) * bond * scale * near); // small H, large S and P
             p.fog = juce::jlimit (0.3f, 1.f, 0.7f + 0.35f * Z / size);
         }
     }
@@ -187,7 +192,8 @@ private:
 
     juce::AudioProcessorValueTreeState& state; StrikeQueue& queue; const std::vector<mol::Molecule>& molecules;
     const mol::Molecule* shown = nullptr; mol::Vibration vibration; std::vector<float> u; std::vector<Point> pts;
-    std::vector<std::pair<float, int>> order; std::vector<juce::Image> balls; std::array<float, 3> seen {};
+    std::vector<std::pair<float, int>> order; std::array<std::vector<juce::Image>, 6> balls; std::array<float, 3> seen {};
     Matrix turn = start(); float zoom = 1, size = 1, bond = 1; bool flat = false, ringing = false; juce::Point<float> lastDrag;
-    juce::TextButton reset { "Reset view" }; juce::ToggleButton move { "Move atoms" };
+    juce::TextButton reset { "Reset view" }; juce::ToggleButton move { "Move atoms" }, real { "Real atoms" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> realLink;
 };
