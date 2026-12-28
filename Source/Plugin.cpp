@@ -2,16 +2,18 @@
 #include "MoleculeView.h"
 
 static const juce::StringArray methodNames { "Resonators", "Mass-spring", "Waveguide" };
-static const juce::StringArray moleculeNames { "Graphene sheet", "Buckyball", "Nanotube", "Helicene", "Polymer chain", "Lysozyme protein" };
+static const juce::StringArray moleculeNames { "Graphene sheet", "Buckyball", "Nanotube", "Helicene", "Polymer chain", "Lysozyme protein",
+                                                 "Dendrimer", "Diamond", "DNA double helix" };
 
-// The six molecules as pure shapes (all atoms and bonds alike), then the same six with real masses and bond strengths.
+// Every molecule as a pure shape (all atoms and bonds alike), then all of them again with real masses and bond strengths.
 static const std::vector<mol::Molecule>& molecules()
 {
     static const auto all = []
     {
-        std::vector<mol::Molecule> v (12); size_t k = 0;
+        std::vector<mol::Molecule> v ((size_t) moleculeNames.size() * 2); const size_t count = v.size() / 2; size_t k = 0;
         for (auto* d : { BinaryData::graphene_mol, BinaryData::buckyball_mol, BinaryData::nanotube_mol,
-                         BinaryData::helicene_mol, BinaryData::chain_mol, BinaryData::lysozyme_mol }) { v[k].load (d, false); v[k + 6].load (d, true); ++k; }
+                         BinaryData::helicene_mol, BinaryData::chain_mol, BinaryData::lysozyme_mol,
+                         BinaryData::dendrimer_mol, BinaryData::diamond_mol, BinaryData::dna_mol }) { v[k].load (d, false); v[k + count].load (d, true); ++k; }
         return v;
     }();
     return all;
@@ -59,7 +61,7 @@ public:
             {
                 mol::Settings s; s.method = (int) method->load(); s.strike = strike->load(); s.listen = listen->load();
                 s.decay = decay->load(); s.damping = damping->load(); s.hardness = hardness->load();
-                const int which = (int) molecule->load() + (realAtoms->load() > 0.5f ? 6 : 0); const auto& m3 = molecules()[(size_t) which];
+                const int which = (int) molecule->load() + (realAtoms->load() > 0.5f ? moleculeNames.size() : 0); const auto& m3 = molecules()[(size_t) which];
                 mol::Strike hit; hit.f0 = synth.noteOn (m3, s, msg.getNoteNumber(), msg.getFloatVelocity());
                 hit.molecule = which; hit.atom = m3.atomAt (s.strike); hit.velocity = msg.getFloatVelocity(); hit.settings = s;
                 hit.seconds = juce::Time::getMillisecondCounterHiRes() * 0.001; strikes.push (hit);

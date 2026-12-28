@@ -21,11 +21,14 @@ struct Molecule
     int n = 0, e = 0, m = 0;                 // atoms, directed bonds, modes
     std::vector<int> src, dst, rev, first;   // directed bonds sorted by src; rev = the opposite direction
     std::vector<int> element;                // index into C H N O S P
+    std::vector<char> weak;                  // hydrogen bonds, drawn thinner
     std::vector<float> xyz, mass, k, lam, V; // k = bond strengths; V is [atom * m + mode]
     float lamMax = 0, massTotal = 0;
     // Waveguide: each junction's share of every bond, plus a stub (a delay line back to itself) that supplies the
     // rest of the atom's mass. With these weights its vibrations have exactly the same shapes as the masses and springs.
-    std::vector<float> share, stub; float c = 1;
+    // Every atom gets the same number of slots (unused ones have no weight), which keeps the inner loop fast.
+    static constexpr int slots = 4;          // no atom here has more than four bonds
+    std::vector<float> share, stub; std::vector<int> from; float c = 1;
     float theta (int mode) const { return 2 * std::asin (std::sqrt (std::min (1.f, lam[(size_t) mode] / (2 * c)))); }
 
     void load (const void* data, bool realAtoms)
@@ -34,16 +37,14 @@ struct Molecule
         auto get = [&p] (auto& v, size_t count) { v.resize (count); std::memcpy (v.data(), p, count * 4); p += count * 4; };
         std::vector<int> h; get (h, 2); n = h[0]; e = h[1]; m = n - 1;
         get (src, (size_t) e); get (dst, (size_t) e); get (element, (size_t) n); get (xyz, (size_t) n * 3);
-        for (int set = 0; set <= (realAtoms ? 1 : 0); ++set)
-        {
-            get (mass, (size_t) n); get (k, (size_t) e); get (lam, (size_t) m); get (V, (size_t) n * m);
-        }
+        auto* second = p + ((size_t) n + (size_t) e + (size_t) m + (size_t) n * (size_t) m) * 4; // data comes twice: shape only, then real atoms
+        std::vector<float> realStrength ((size_t) e); std::memcpy (realStrength.data(), second + n * 4, (size_t) e * 4);
+        weak.resize ((size_t) e); for (size_t q = 0; q < (size_t) e; ++q) weak[q] = realStrength[q] < 0.1f;
+        if (realAtoms) p = second;
+        get (mass, (size_t) n); get (k, (size_t) e); get (lam, (size_t) m); get (V, (size_t) n * m);
         lamMax = lam.back(); massTotal = 0; for (float x : mass) massTotal += x;
         std::vector<float> pull ((size_t) n, 0.f); for (size_t q = 0; q < (size_t) e; ++q) pull[(size_t) src[q]] += k[q];
         c = 0; for (size_t j = 0; j < (size_t) n; ++j) c = std::max (c, pull[j] / mass[j]);
-        share.resize ((size_t) e); stub.resize ((size_t) n);
-        for (size_t q = 0; q < (size_t) e; ++q) share[q] = k[q] / (c * mass[(size_t) src[q]]);
-        for (size_t j = 0; j < (size_t) n; ++j) stub[j] = std::max (0.f, 1 - pull[j] / (c * mass[j]));
         first.assign ((size_t) n + 1, 0);
         for (int s : src) ++first[(size_t) s + 1];
         for (int i = 0; i < n; ++i) first[(size_t) i + 1] += first[(size_t) i];
@@ -51,6 +52,15 @@ struct Molecule
         for (int a = 0; a < e; ++a)
             for (int b = first[(size_t) dst[(size_t) a]]; b < first[(size_t) dst[(size_t) a] + 1]; ++b)
                 if (dst[(size_t) b] == src[(size_t) a]) rev[(size_t) a] = b;
+        share.assign ((size_t) (n * slots), 0.f); from.resize ((size_t) (n * slots)); stub.resize ((size_t) n);
+        for (size_t q = 0; q < from.size(); ++q) from[q] = (int) q;
+        auto slotOf = [this] (int q) { return src[(size_t) q] * slots + q - first[(size_t) src[(size_t) q]]; };
+        for (int q = 0; q < e; ++q)
+        {
+            const auto s = (size_t) slotOf (q); from[s] = slotOf (rev[(size_t) q]);
+            share[s] = k[(size_t) q] / (c * mass[(size_t) src[(size_t) q]]);
+        }
+        for (size_t j = 0; j < (size_t) n; ++j) stub[j] = std::max (0.f, 1 - pull[j] / (c * mass[j]));
     }
     int atomAt (float pos) const { return std::clamp ((int) std::lround (pos * (float) (n - 1)), 0, n - 1); }
 };
@@ -75,11 +85,11 @@ inline double fadeRate (const Settings& s, double r2) { return 6.91 / std::max (
 class Voice
 {
 public:
-    void allocate (int maxAtoms, int maxBonds)
+    void allocate (int maxAtoms)
     {
         a.assign ((size_t) maxAtoms, 0); b = c = d = g = a;
-        ring.assign ((size_t) ringSize * (size_t) (maxBonds + maxAtoms), 0);
-        in.assign ((size_t) (maxBonds + maxAtoms), 0);
+        ring.assign ((size_t) ringSize * (size_t) (maxAtoms * (Molecule::slots + 1)), 0);
+        in.assign ((size_t) (maxAtoms * (Molecule::slots + 1)), 0);
     }
     bool active() const { return mol != nullptr; }
     void stop() { mol = nullptr; last = 0; }
@@ -115,7 +125,7 @@ public:
     {
         if (method == Modal) return m.m * sr * 0.4e-9;
         if (method == MassSpring) return m.e * sr * springSteps (m, f0, sr) * 0.7e-9;
-        const double th = m.theta (0); return (m.e + m.n) * std::max (2.0, std::ceil (th * sr / (2 * pi * f0))) * 2 * pi * f0 / th * 1.0e-9;
+        const double th = m.theta (0); return m.n * std::max (2.0, std::ceil (th * sr / (2 * pi * f0))) * 2 * pi * f0 / th * 2.2e-9;
     }
     double share = 0;
 
@@ -223,17 +233,17 @@ private:
         const double w1 = 2 * pi * f0 / rate, hop = D / rate;
         gain = (float) std::exp (-s0 * (1 - hf) * hop);
         fir = (float) std::min (0.25, s0 * hf * hop / (w1 * w1));  // linear-phase lowpass, never above unity gain
-        std::fill_n (ring.begin(), (size_t) ringSize * (size_t) (mol->e + mol->n), 0.f);
+        std::fill_n (ring.begin(), (size_t) ringSize * (size_t) (mol->n * (Molecule::slots + 1)), 0.f);
         w = 0; phase = 0; integ = 0; hist.fill (0);
     }
     float networkTick()
     {
-        const int B = mol->e, n = mol->n, E = B + n; /* bonds, then one stub per atom */ const int mask = ringSize - 1;
+        constexpr int slots = Molecule::slots; const int n = mol->n, B = n * slots, E = B + n; /* bonds, then one stub per atom */ const int mask = ringSize - 1;
         const float* r0 = ring.data() + (size_t) ((w - D + 1) & mask) * (size_t) E;
         const float* r1 = ring.data() + (size_t) ((w - D) & mask) * (size_t) E;
         const float* r2 = ring.data() + (size_t) ((w - D - 1) & mask) * (size_t) E;
         float* now = ring.data() + (size_t) (w & mask) * (size_t) E;
-        const int* rev = mol->rev.data(); const int* fst = mol->first.data();
+        const int* from = mol->from.data();
         const float mid = gain * (1 - 2 * fir), side = gain * fir;
         const float F = (float) (pulse (w * tickLen) / ticks * D * 0.5); // D/2: each bond only passes the strike on once per D ticks
         const float mean = F / mol->massTotal, kick = F / mol->mass[(size_t) i];
@@ -243,10 +253,11 @@ private:
         for (int q = 0; q < E; ++q) x[q] = mid * r1[q] + side * (r0[q] + r2[q]);
         for (int j = 0; j < n; ++j)
         {
-            const int s = fst[j], t = fst[j + 1]; float sum = stub[j] * x[B + j];
-            for (int q = s; q < t; ++q) sum += share[q] * x[rev[q]];
+            const int* f = from + j * slots; const float* w = share + j * slots; float y[slots];
+            for (int q = 0; q < slots; ++q) y[q] = x[f[q]];
+            float sum = stub[j] * x[B + j]; for (int q = 0; q < slots; ++q) sum += w[q] * y[q];
             const float vel = 2 * sum + (j == i ? kick : 0.f) - mean;
-            for (int q = s; q < t; ++q) now[q] = vel - x[rev[q]];
+            for (int q = 0; q < slots; ++q) now[j * slots + q] = vel - y[q];
             now[B + j] = vel - x[B + j];
             if (j == o) result = vel;
         }
@@ -279,8 +290,8 @@ public:
     static constexpr double cpuBudget = 0.6; // of one core, across all voices
     void prepare (double sampleRate, const std::vector<Molecule>& molecules)
     {
-        sr = sampleRate; int n = 1, e = 1; for (auto& m : molecules) { n = std::max (n, m.n); e = std::max (e, m.e); }
-        for (auto& v : voices) { v.allocate (n, e); v.stop(); }
+        sr = sampleRate; int n = 1; for (auto& m : molecules) n = std::max (n, m.n);
+        for (auto& v : voices) { v.allocate (n); v.stop(); }
         declick = 0;
     }
     double noteOn (const Molecule& m, const Settings& s, int note, float velocity)

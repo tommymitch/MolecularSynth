@@ -10,7 +10,7 @@ juce_add_plugin(MolecularSynth PRODUCT_NAME "Molecular Synth" COMPANY_NAME teama
   PLUGIN_MANUFACTURER_CODE Tmax PLUGIN_CODE Mols IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE
   FORMATS Standalone AU VST3 COPY_PLUGIN_AFTER_BUILD FALSE)
 juce_generate_juce_header(MolecularSynth)
-file(GLOB MOLS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/*.mol)
+file(GLOB MOLS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/*.mol)
 juce_add_binary_data(Molecules SOURCES ${MOLS})
 target_sources(MolecularSynth PRIVATE Source/Plugin.cpp)
 target_compile_definitions(MolecularSynth PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_MODAL_LOOPS_PERMITTED=1)

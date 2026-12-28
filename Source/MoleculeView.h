@@ -53,7 +53,7 @@ public:
                 g.setColour (fogged (lit (bondColour, 0.5f * (u[a] + u[b])), 0.5f * (pts[a].fog + pts[b].fog)));
                 const auto gap = pts[b].pos - pts[a].pos; const float len = gap.getDistanceFromOrigin(), ra = 0.85f * pts[a].radius, rb = 0.85f * pts[b].radius;
                 if (len <= ra + rb) continue; // end the bond at each ball's surface
-                g.drawLine ({ pts[a].pos + gap * (ra / len), pts[b].pos - gap * (rb / len) }, juce::jmax (1.f, 0.35f * (pts[a].radius + pts[b].radius) * 0.5f));
+                g.drawLine ({ pts[a].pos + gap * (ra / len), pts[b].pos - gap * (rb / len) }, juce::jmax (1.f, (m.weak[(size_t) (-1 - id)] ? 0.1f : 0.35f) * (pts[a].radius + pts[b].radius) * 0.5f));
             }
             else
             {
@@ -121,7 +121,7 @@ private:
     }
     static double now() { return juce::Time::getMillisecondCounterHiRes() * 0.001; }
     float value (const char* id) const { return state.getRawParameterValue (id)->load(); }
-    const mol::Molecule& current() const { return molecules[(size_t) value ("molecule") + (value ("realAtoms") > 0.5f ? 6 : 0)]; }
+    const mol::Molecule& current() const { return molecules[(size_t) value ("molecule") + (value ("realAtoms") > 0.5f ? molecules.size() / 2 : 0)]; }
     int strikeAtom() const { return current().atomAt (value ("strike")); }
     int listenAtom() const { return current().atomAt (value ("listen")); }
 
