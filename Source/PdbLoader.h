@@ -35,7 +35,7 @@ inline const std::vector<Element>& elements()
 inline int findElement (const std::string& s) { for (size_t k = 0; k < elements().size(); ++k) if (s == elements()[k].symbol) return (int) k; return -1; }
 
 struct Atom { float x[3]; int element, residue; std::string name; };
-struct Residue { std::string type; };
+struct Residue { std::string type; char chain; };
 
 inline std::string field (const std::string& l, size_t at, size_t len)
 {
@@ -45,13 +45,15 @@ inline std::string field (const std::string& l, size_t at, size_t len)
 inline bool number (const std::string& s, float& v) { char* end = nullptr; v = std::strtof (s.c_str(), &end); return ! s.empty() && *end == 0 && std::isfinite (v); }
 
 constexpr float hydrogenBond = 10; // a rough estimate, as for the built-in DNA
+constexpr float contact = 5;       // chains merely packed together: rougher still
+constexpr float bridge = 166;      // sulphur to sulphur
 inline float strength (int a, int b, float d)
 {
     if (a > b) std::swap (a, b); enum { C, H, N, O, S, P };
     if (a == C) switch (b) { case C: return d > 1.46f ? 310.f : 469.f; case H: return 367; case N: return d > 1.43f ? 337.f : 450.f; case O: return d > 1.3f ? 320.f : 570.f; case S: return 227; default: break; }
     if (a == H) switch (b) { case N: return 434; case O: return 553; case S: return 274; default: break; }
     if (a == O && b == P) return d > 1.54f ? 230.f : 525.f;
-    if (a == S && b == S) return 166;
+    if (a == S && b == S) return bridge;
     return elements()[(size_t) a].metal || elements()[(size_t) b].metal ? 100.f : 230.f; // anything else: a middling guess
 }
 
@@ -73,7 +75,7 @@ inline Structure largestPiece (const Structure& s)
 }
 
 // Reads PDB text. Returns an error message, or an empty string if all went well.
-inline std::string readPdb (const std::string& text, Structure& result, bool proteinHydrogenBonds = true)
+inline std::string readPdb (const std::string& text, Structure& result, bool proteinHydrogenBonds = true, bool contacts = false)
 {
     using namespace pdb;
     std::vector<Atom> atoms; std::vector<Residue> residues; std::map<int, int> serial; std::vector<std::pair<int, int>> listed; std::set<std::string> seenAtoms;
@@ -97,7 +99,7 @@ inline std::string readPdb (const std::string& text, Structure& result, bool pro
                 if (a.element < 0 && ! s.empty()) a.element = findElement (s.substr (0, 1));
                 if (a.element < 0) continue;
             }
-            if (residue != lastResidue) { lastResidue = residue; residues.push_back ({ type }); }
+            if (residue != lastResidue) { lastResidue = residue; residues.push_back ({ type, l[21] }); }
             a.residue = (int) residues.size() - 1; float n = 0; if (number (field (l, 6, 5), n)) serial[(int) n] = (int) atoms.size();
             atoms.push_back (a); if (atoms.size() > 200000) return "This file is too big.";
         }
@@ -170,6 +172,10 @@ inline std::string readPdb (const std::string& text, Structure& result, bool pro
             if (bestO >= 0) folds.push_back ({ i, bestO });
         }
     }
+    // Optional: weak links where separate chains pack against each other, for bundles that have no bonds between them.
+    std::vector<std::pair<int, int>> packed;
+    if (contacts) for (size_t p = 0; p < byX.size(); ++p) if (atoms[(size_t) byX[p]].name == "CA") for (size_t q = p + 1; q < byX.size() && atoms[(size_t) byX[q]].x[0] - atoms[(size_t) byX[p]].x[0] < 8; ++q)
+        if (const int i = byX[p], j = byX[q]; atoms[(size_t) j].name == "CA" && residues[(size_t) atoms[(size_t) i].residue].chain != residues[(size_t) atoms[(size_t) j].residue].chain && dist (i, j) < 8) packed.push_back ({ i, j });
     // Unusual residues in the middle of a chain, such as GFP's glowing centre, are kept whole so the backbone stays joined.
     std::vector<int> parts (residues.size(), 0); for (auto& a : atoms) parts[(size_t) a.residue] += a.name == "N" || a.name == "CA" || a.name == "C" || a.name == "P" || a.name == "O3'" || a.name == "O3*";
     auto linker = [&] (int r) { return joined[(size_t) r].size() >= 2 && parts[(size_t) r] < 2; };
@@ -188,6 +194,7 @@ inline std::string readPdb (const std::string& text, Structure& result, bool pro
             if (c[0] >= 0 && c[1] >= 0) links[key (c[0], c[1])] += hydrogenBond;
         }
         for (auto [i, j] : folds) { const int a = to[(size_t) i], b = to[(size_t) j] >= 0 ? to[(size_t) j] : to[(size_t) carbonOf[(size_t) j]]; if (a >= 0 && b >= 0) links[key (a, b)] = hydrogenBond; }
+        for (auto [i, j] : packed) if (to[(size_t) i] >= 0 && to[(size_t) j] >= 0) links.emplace (key (to[(size_t) i], to[(size_t) j]), contact);
         std::vector<int> degree ((size_t) s.size(), 0); for (auto& b : s.bonds) { ++degree[(size_t) b.a]; ++degree[(size_t) b.b]; }
         for (auto& [k, v] : links) if (degree[(size_t) k.first] < Molecule::maxSlots && degree[(size_t) k.second] < Molecule::maxSlots) { ++degree[(size_t) k.first]; ++degree[(size_t) k.second]; s.bonds.push_back ({ k.first, k.second, v }); }
         return largestPiece (s);
@@ -205,7 +212,7 @@ inline std::string readPdb (const std::string& text, Structure& result, bool pro
     for (int i = 0; i < N; ++i) { const auto r = (size_t) atoms[(size_t) i].residue; weight[r] += elements()[(size_t) atoms[(size_t) i].element].mass; if (rep[r] < 0 || named (i, { "CA", "C4'", "C4*" })) rep[r] = i; }
     for (size_t r = 0; r < residues.size(); ++r) { s.element.push_back (0); s.mass.push_back (weight[r]); s.xyz.insert (s.xyz.end(), atoms[(size_t) rep[r]].x, atoms[(size_t) rep[r]].x + 3); }
     std::map<std::pair<int, int>, float> links;
-    for (auto& [k, v] : found) { const int a = atoms[(size_t) k.first].residue, b = atoms[(size_t) k.second].residue; if (a != b) links[key (a, b)] = std::max (links[key (a, b)], named (k.first, { "SG" }) ? 166.f : 310.f); }
+    for (auto& [k, v] : found) { const int a = atoms[(size_t) k.first].residue, b = atoms[(size_t) k.second].residue; if (a != b) links[key (a, b)] = std::max (links[key (a, b)], named (k.first, { "SG" }) ? bridge : 310.f); }
     for (auto [i, j] : paired) { auto& v = links[key (atoms[(size_t) i].residue, atoms[(size_t) j].residue)]; if (v < 100) v += hydrogenBond; }
     for (auto [i, j] : folds) { auto& v = links[key (atoms[(size_t) i].residue, atoms[(size_t) j].residue)]; if (v < 100) v += hydrogenBond; }
     std::vector<int> degree (residues.size(), 0); for (auto& [k, v] : links) if (degree[(size_t) k.first] < Molecule::maxSlots && degree[(size_t) k.second] < Molecule::maxSlots) { ++degree[(size_t) k.first]; ++degree[(size_t) k.second]; s.bonds.push_back ({ k.first, k.second, v }); }
@@ -309,11 +316,29 @@ inline std::unique_ptr<Pair> build (const Structure& s)
     for (int real = 0; real < 2; ++real)
     {
         auto& m = real ? out->real : out->shape; const auto& U = real ? R : Sh; const auto& lam = real ? lamR : lamS; m.n = n; m.m = n - 1; m.e = (int) directed.size(); m.xyz = xyz;
-        for (auto& q : directed) { const float k = s.bonds[(size_t) q[2]].k / strongest; m.src.push_back (q[0]); m.dst.push_back (q[1]); m.k.push_back (real ? k : 1.f); m.weak.push_back (k < 0.1f); }
+        for (auto& q : directed) { const float k = s.bonds[(size_t) q[2]].k / strongest; m.src.push_back (q[0]); m.dst.push_back (q[1]); m.k.push_back (real ? k : 1.f); m.weak.push_back (k < 0.1f); m.link.push_back (k < 0.1f || s.bonds[(size_t) q[2]].k == pdb::bridge); }
         for (int i : order) { m.element.push_back (s.element[(size_t) i]); m.mass.push_back (real ? s.mass[(size_t) i] / 12.011f : 1.f); }
         const auto mm = (size_t) m.m; m.V.resize (nn * mm); for (size_t k = 0; k < mm; ++k) { m.lam.push_back ((float) std::max (lam[k + 1], 1e-9)); for (size_t i = 0; i < nn; ++i) m.V[i * mm + k] = (float) U[(k + 1) * nn + (size_t) order[i]]; }
         m.connect();
     }
     return out;
+}
+
+// The same molecule with its cross-links (hydrogen bonds and sulphur bridges) loosened. fold: 1 as found in nature, 0 undone.
+// Atoms keep their order, so strike and listening points stay put. Takes up to about a third of a second.
+inline std::unique_ptr<Molecule> refold (const Molecule& from, float fold)
+{
+    auto out = std::make_unique<Molecule> (from); auto& m = *out; const auto n = (size_t) m.n, mm = (size_t) m.m; m.fold = fold;
+    std::vector<int> root (n); std::iota (root.begin(), root.end(), 0); auto find = [&root] (int i) { while (root[(size_t) i] != i) i = root[(size_t) i] = root[(size_t) root[(size_t) i]]; return i; };
+    int pieces = m.n; for (size_t q = 0; q < (size_t) m.e; ++q) if (! m.link[q]) if (const int a = find (m.src[q]), b = find (m.dst[q]); a != b) { root[(size_t) a] = b; --pieces; }
+    // Separate strands must stay just about joined. This is weak enough for each to ring almost alone, but not so weak that
+    // the strands sliding past each other becomes a very low note with everything else out of hearing.
+    const float least = pieces > 1 ? 0.001f : 0.f;
+    for (size_t q = 0; q < (size_t) m.e; ++q) if (m.link[q]) m.k[q] = std::min (from.k[q], least + (from.k[q] - least) * fold * fold * fold); // cubed: most of the audible change is at the loose end
+    std::vector<double> K (n * n, 0.0), r (n), lam; for (size_t i = 0; i < n; ++i) r[i] = 1 / std::sqrt ((double) m.mass[i]);
+    for (size_t q = 0; q < (size_t) m.e; ++q) { const auto i = (size_t) m.src[q], j = (size_t) m.dst[q]; K[i * n + i] += m.k[q] * r[i] * r[i]; K[i * n + j] -= m.k[q] * r[i] * r[j]; }
+    solveSymmetric (K, m.n, lam);
+    for (size_t k = 0; k < mm; ++k) { m.lam[k] = (float) std::max (lam[k + 1], 1e-9); for (size_t i = 0; i < n; ++i) m.V[i * mm + k] = (float) (K[(k + 1) * n + i] * r[i]); }
+    m.connect(); return out;
 }
 }

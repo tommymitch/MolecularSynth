@@ -5,6 +5,13 @@
 - [x] **More proteins:** collagen (rope), GFP (barrel), insulin (small, three sulphur bridges), held together by hydrogen bonds
 - [ ] **More rings:** cyclodextrin (ring of rings), large cycloalkane (closed loop)
 - [ ] **Crystals:** salt, ice
-- [ ] **Folding control:** fade cross-links in and out, from string-like to bell-like
+- [x] **Folding control:** fade cross-links in and out, from string-like to bell-like
+- [x] **Brain chemistry and viruses:** LSD, serotonin, HIV protease, COVID spike tip and envelope protein
+- [x] **Stereo listening** and **excitation** (strike, noise, bow)
+- [x] **New look**
+- [x] **Voices:** each molecule has its own, from its structure
+- [ ] **Give Waveguide a sound of its own**
+- [ ] **HIV capsid:** the cone-shaped shell, one point per cluster of proteins
+- [ ] **More controls:** harmonic pull, moving listener, strike width, isotope, temperature
 - [ ] **Try the AU and VST3 in a DAW**
 - [ ] **Choose a licence** (JUCE is AGPL unless you have a JUCE licence)

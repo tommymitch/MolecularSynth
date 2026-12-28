@@ -2,6 +2,7 @@
 // click sets the strike atom, right-click sets the listening atom. Atoms glow as they vibrate.
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "Look.h"
 #include "PdbLoader.h"
 #include "Vibration.h"
 
@@ -18,46 +19,39 @@ private:
 class MoleculeView : public juce::Component, private juce::Timer
 {
 public:
-    static inline const juce::Colour ink { 0xff14181d }, bondColour { 0xff7d8a98 }, atomColour { 0xffc4ccd4 },
-        strikeColour { 0xffff9f43 }, listenColour { 0xff4fc3f7 }, plusColour { 0xffff3d9a }, minusColour { 0xff35e08a };
+    static inline const juce::Colour ink = look::ink, strikeColour = look::excite, listenColour = look::listen, bondColour { 0xff7d8a98 }, atomColour { 0xffc4ccd4 }, plusColour { 0xffff3d9a }, minusColour { 0xff35e08a };
     static inline const std::vector<juce::Colour> elementColours { atomColour, juce::Colour (0xffffffff), juce::Colour (0xff5b7cff), // C H N O S P
                                                                     juce::Colour (0xffff5544), juce::Colour (0xffffd93b), juce::Colour (0xffff8c1a), juce::Colour (0xffb98cff) }; // violet: anything else
 
     // Finds a molecule by menu position and real atoms on / off. May return nullptr: nothing loaded yet.
     using Finder = std::function<const mol::Molecule* (int, bool)>;
     // Hold the lock while using a molecule, as loading a file replaces it.
-    MoleculeView (juce::AudioProcessorValueTreeState& s, StrikeQueue& q, Finder f, juce::CriticalSection& l, std::function<juce::String()> t) : state (s), queue (q), finder (f), lock (l), caption (t)
+    MoleculeView (juce::AudioProcessorValueTreeState& s, StrikeQueue& q, Finder f, juce::CriticalSection& l) : state (s), queue (q), finder (f), lock (l)
     {
-        setComponentID ("moleculeView"); setOpaque (true);
-        for (mol::Strike old; queue.pop (old);) {} // ignore anything played while the window was closed
-        for (auto* b : std::initializer_list<juce::Button*> { &reset, &move, &real }) addAndMakeVisible (b);
-        realLink = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "realAtoms", real);
-        real.setTooltip ("On: real atomic masses and bond strengths. Off: shape only.");
+        setComponentID ("moleculeView"); setOpaque (true); addAndMakeVisible (reset); addAndMakeVisible (move);
         reset.onClick = [this] { turn = start(); zoom = 1; repaint(); };
-        move.setToggleState (state.state.getProperty ("moveAtoms", false), juce::dontSendNotification);
+        move.setToggleState (state.state.getProperty ("moveAtoms", false), juce::dontSendNotification); move.setTooltip ("Shift the atoms as well as lighting them up. The directions are illustrative.");
         move.onClick = [this] { state.state.setProperty ("moveAtoms", move.getToggleState(), nullptr); repaint(); };
         startTimerHz (60);
     }
-    void resized() override { auto r = getLocalBounds().reduced (6).removeFromTop (24); reset.setBounds (r.removeFromRight (90)); real.setBounds (r.removeFromLeft (110)); move.setBounds (r.removeFromLeft (120)); }
+    void resized() override { auto r = getLocalBounds().reduced (16, 8).removeFromBottom (24); reset.setBounds (r.removeFromRight (84)); r.removeFromRight (8); move.setBounds (r.removeFromRight (112)); }
 
     void paint (juce::Graphics& g) override
     {
-        const juce::ScopedLock sl (lock); g.fillAll (ink); g.setFont (14.f); g.setColour (juce::Colours::lightgrey);
-        const auto text = caption(); g.drawText (text, getLocalBounds().reduced (8).removeFromTop (20).withTrimmedLeft (225).withTrimmedRight (95), juce::Justification::centredRight);
-        if (! ready()) { g.drawText ("Press Load... to open a PDB file, or drop one here", getLocalBounds(), juce::Justification::centred); return; }
+        const juce::ScopedLock sl (lock); g.fillAll (ink); g.setFont (look::font (15)); g.setColour (look::dim);
+        if (! ready()) { g.drawText ("Drop a PDB file here, or press Load file", getLocalBounds(), juce::Justification::centred); return; }
         const auto& m = current(); ringing = vibration.update (m, now(), u); project();
         order.clear();
         for (int j = 0; j < m.n; ++j) order.push_back ({ pts[(size_t) j].depth + 0.01f, j });
         for (int q = 0; q < m.e; ++q) if (m.src[(size_t) q] < m.dst[(size_t) q])
             order.push_back ({ 0.5f * (pts[(size_t) m.src[(size_t) q]].depth + pts[(size_t) m.dst[(size_t) q]].depth), -1 - q });
         std::sort (order.begin(), order.end(), [] (auto& a, auto& b) { return a.first < b.first; }); // back to front
-        const int hit = strikeAtom(), ear = listenAtom();
-        for (auto& [depth, id] : order)
+                for (auto& [depth, id] : order)
         {
             if (id < 0)
             {
                 const auto a = (size_t) m.src[(size_t) (-1 - id)], b = (size_t) m.dst[(size_t) (-1 - id)];
-                g.setColour (fogged (lit (bondColour, 0.5f * (u[a] + u[b])), 0.5f * (pts[a].fog + pts[b].fog)));
+                g.setColour (fogged (lit (bondColour, 0.5f * (u[a] + u[b])), 0.5f * (pts[a].fog + pts[b].fog) * (m.link[(size_t) (-1 - id)] ? 0.2f + 0.8f * m.fold : 1.f))); // cross-links fade as they loosen
                 const auto gap = pts[b].pos - pts[a].pos; const float len = gap.getDistanceFromOrigin(), ra = 0.85f * pts[a].radius, rb = 0.85f * pts[b].radius;
                 if (len <= ra + rb) continue; // end the bond at each ball's surface
                 g.drawLine ({ pts[a].pos + gap * (ra / len), pts[b].pos - gap * (rb / len) }, juce::jmax (1.f, (m.weak[(size_t) (-1 - id)] ? 0.1f : 0.35f) * (pts[a].radius + pts[b].radius) * 0.5f));
@@ -68,27 +62,30 @@ public:
                 g.drawImage (ball (m.element[(size_t) id], u[(size_t) id], p.fog), juce::Rectangle<float> (2 * p.radius, 2 * p.radius).withCentre (p.pos));
             }
         }
-        ring (g, pts[(size_t) ear], listenColour, 7); ring (g, pts[(size_t) hit], strikeColour, 4); // always visible, even from behind
-        g.setFont (14.f); auto r = getLocalBounds().reduced (10, 6);
-        g.setColour (strikeColour); g.drawText ("Click: strike here", r, juce::Justification::bottomLeft);
-        g.setColour (juce::Colours::grey); g.drawText ("Drag: turn    Scroll: zoom", r, juce::Justification::centredBottom);
-        g.setColour (listenColour); g.drawText ("Right-click: listen here", r, juce::Justification::bottomRight);
+        for (auto& r : rings()) ring (g, r); // always visible, even from behind
+        g.setFont (look::font (13)); g.setColour (look::dim); g.drawText (hint, getLocalBounds().reduced (16, 8).removeFromBottom (24).withTrimmedRight (220), juce::Justification::centredLeft);
     }
 
-    void mouseDown (const juce::MouseEvent& e) override { lastDrag = e.position; }
+    void mouseMove (const juce::MouseEvent& e) override { const juce::ScopedLock sl (lock); setMouseCursor (ready() && ringAt (e.position) != nullptr ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const juce::ScopedLock sl (lock); lastDrag = e.position; carried = ready() && ! e.mods.isPopupMenu() ? ringAt (e.position) : nullptr; if (carried != nullptr) carried->beginChangeGesture();
+    }
     void mouseDrag (const juce::MouseEvent& e) override
     {
         if (! e.mouseWasDraggedSinceMouseDown()) return;
-        rotate (e.position - lastDrag); lastDrag = e.position;
+        if (carried == nullptr) { rotate (e.position - lastDrag); lastDrag = e.position; return; }
+        const juce::ScopedLock sl (lock); if (ready()) if (const int j = atomNear (e.position); j >= 0) moveTo (*carried, j);
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
-        if (e.mouseWasDraggedSinceMouseDown()) return;
+        const bool dragged = e.mouseWasDraggedSinceMouseDown(); if (carried != nullptr) { carried->endChangeGesture(); carried = nullptr; if (dragged) return; }
+        if (dragged) return;
         const juce::ScopedLock sl (lock); if (! ready()) return;
         if (const int j = atomNear (e.position); j >= 0)
         {
-            auto* p = state.getParameter (e.mods.isPopupMenu() ? "listen" : "strike");
-            p->beginChangeGesture(); p->setValueNotifyingHost ((float) j / (float) (current().n - 1)); p->endChangeGesture(); repaint();
+            auto* p = state.getParameter (! e.mods.isPopupMenu() ? "strike" : e.mods.isShiftDown() && value ("stereo") > 0.5f ? "listenRight" : "listen");
+            p->beginChangeGesture(); moveTo (*p, j); p->endChangeGesture();
         }
     }
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { setZoom (zoom * std::exp (w.deltaY)); }
@@ -133,14 +130,27 @@ private:
     const mol::Molecule* chosen() const { return finder ((int) value ("molecule"), value ("realAtoms") > 0.5f); }
     bool ready() const { return chosen() != nullptr; }
     const mol::Molecule& current() const { return *chosen(); }
-    int strikeAtom() const { return current().atomAt (value ("strike")); }
-    int listenAtom() const { return current().atomAt (value ("listen")); }
 
     static juce::Colour lit (juce::Colour base, float amount) { return base.interpolatedWith (amount > 0 ? plusColour : minusColour, std::tanh (1.4f * std::abs (amount))); }
     static juce::Colour fogged (juce::Colour c, float fog) { return ink.interpolatedWith (c, fog); }
-    static void ring (juce::Graphics& g, const Point& p, juce::Colour c, float gap)
+    // The rings marking where the molecule is struck and listened to. They can be dragged from atom to atom.
+    struct Ring { juce::RangedAudioParameter* parameter; int atom; float radius; juce::Colour colour; const char* name; };
+    std::vector<Ring> rings()
     {
-        const float r = p.radius + gap; g.setColour (c); g.drawEllipse (juce::Rectangle<float> (2 * r, 2 * r).withCentre (p.pos), 2.5f);
+        const auto& m = current(); std::vector<Ring> r; auto add = [&] (const char* id, juce::Colour c, float gap, const char* name) { const int a = m.atomAt (value (id)); r.push_back ({ state.getParameter (id), a, std::max (5.f, pts[(size_t) a].radius) + gap, c, name }); };
+        const bool two = value ("stereo") > 0.5f; if (two) add ("listenRight", listenColour, 8, "R"); add ("listen", listenColour, 8, two ? "L" : ""); add ("strike", strikeColour, 4, ""); return r;
+    }
+    juce::RangedAudioParameter* ringAt (juce::Point<float> at)
+    {
+        project(); juce::RangedAudioParameter* best = nullptr; float reach = 5; // how far outside a ring still counts
+        for (auto& r : rings()) if (const float d = pts[(size_t) r.atom].pos.getDistanceFrom (at) - r.radius; d <= reach) { reach = std::min (d, reach); best = r.parameter; }
+        return best;
+    }
+    void moveTo (juce::RangedAudioParameter& p, int atom) { p.setValueNotifyingHost ((float) atom / (float) (current().n - 1)); repaint(); }
+    void ring (juce::Graphics& g, const Ring& r) const
+    {
+        const auto at = pts[(size_t) r.atom].pos; g.setColour (r.colour); g.drawEllipse (juce::Rectangle<float> (2 * r.radius, 2 * r.radius).withCentre (at), 2.5f);
+        if (r.name[0] != 0) { g.setFont (look::font (13, true)); g.drawText (r.name, juce::Rectangle<float> (16, 16).withCentre (at + juce::Point<float> (r.name[0] == 'L' ? -r.radius - 10 : r.radius + 10, 0)), juce::Justification::centred); }
     }
     void makeBalls (size_t element) // shaded spheres, drawn the first time each element appears
     {
@@ -177,7 +187,7 @@ private:
             flat = thick < 0.1f * size;
         }
         if (u.size() != (size_t) m.n) u.assign ((size_t) m.n, 0.f);
-        const auto area = getLocalBounds().toFloat().reduced (20, 26); const auto c = area.getCentre(); const float scale = 0.94f * zoom * std::min (area.getWidth(), area.getHeight()) / 2 / size;
+        const auto area = getLocalBounds().toFloat().reduced (20, 30); const auto c = area.getCentre(); const float scale = 0.94f * zoom * std::min (area.getWidth(), area.getHeight()) / 2 / size;
         pts.resize ((size_t) m.n);
         for (size_t j = 0; j < (size_t) m.n; ++j)
         {
@@ -195,19 +205,19 @@ private:
     }
     void timerCallback() override
     {
-        const juce::ScopedLock sl (lock); if (const auto text = caption(); text != lastCaption) { lastCaption = text; repaint(); }
+        const juce::ScopedLock sl (lock);
         if (! ready()) { for (mol::Strike s; queue.pop (s);) {} if (shown != 0) { shown = 0; repaint(); } return; }
         const auto& m = current(); if (m.id != shown) { project(); repaint(); } // clears the old molecule's vibration
-        for (mol::Strike s; queue.pop (s);) if (s.molecule == m.id) { vibration.add (m, s); ringing = true; }
-        const std::array<float, 3> v { value ("molecule"), value ("strike"), value ("listen") };
+        for (mol::Strike s; queue.pop (s);) if (s.molecule == m.id || s.ends) { vibration.add (m, s); ringing = true; }
+        const std::array<float, 5> v { value ("molecule"), value ("strike"), value ("listen"), value ("listenRight"), value ("stereo") };
         if (ringing || v != seen) { seen = v; repaint(); }
     }
 
-    juce::AudioProcessorValueTreeState& state; StrikeQueue& queue; Finder finder; juce::CriticalSection& lock; std::function<juce::String()> caption; juce::String lastCaption;
+    juce::AudioProcessorValueTreeState& state; StrikeQueue& queue; Finder finder; juce::CriticalSection& lock; 
     uint64_t shown = 0; mol::Vibration vibration; std::vector<float> u; std::vector<Point> pts;
     std::vector<std::pair<float, int>> order; std::array<std::vector<juce::Image>, 6 + 1> balls; // one set per element, the last for all the rarer ones
-    std::array<float, 3> seen {};
+    std::array<float, 5> seen {}; juce::RangedAudioParameter* carried = nullptr;
+    const juce::String hint { "Click an atom to strike there. Drag the rings to move them, or drag anywhere else to turn." };
     Matrix turn = start(); float zoom = 1, size = 1, bond = 1; bool flat = false, ringing = false; juce::Point<float> lastDrag;
-    juce::TextButton reset { "Reset view" }; juce::ToggleButton move { "Move atoms" }, real { "Real atoms" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> realLink;
+    juce::TextButton reset { "Reset view" }; juce::ToggleButton move { "Move atoms" };
 };

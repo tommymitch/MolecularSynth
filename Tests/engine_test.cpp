@@ -1,5 +1,7 @@
-// Usage: engine_test <Resources folder> <molecule 0-12> <0 shape only, 1 real atoms>. Checks tuning, stability, level and CPU for every method x molecule.
+// Usage: engine_test <Resources folder> <molecule 0-17> <0 shape only, 1 real atoms>. Checks tuning, stability, level and CPU for every method x molecule.
+#include "../Source/PdbLoader.h"
 #include "../Source/Vibration.h"
+#include "../Source/Voicing.h"
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -17,9 +19,9 @@ static double tune (const std::vector<float>& x, double f0, double sr)
 }
 int main (int, char** v)
 {
-    const char* names[] { "graphene", "buckyball", "nanotube", "helicene", "chain", "lysozyme", "dendrimer", "diamond", "dna", "insulin", "collagen", "gfp", "olanzapine" }; const char* ms[] { "modal", "springs", "waveguide" };
-    std::vector<Molecule> M (13);
-    for (int k = 0; k < 13; ++k) { std::ifstream f (std::string (v[1]) + "/" + names[k] + ".mol", std::ios::binary); std::vector<char> d ((std::istreambuf_iterator<char> (f)), {}); M[(size_t) k].load (d.data(), std::atoi (v[3]) != 0); }
+    const char* names[] { "graphene", "buckyball", "nanotube", "helicene", "chain", "lysozyme", "dendrimer", "diamond", "dna", "insulin", "collagen", "gfp", "olanzapine", "lsd", "serotonin", "hiv_protease", "covid_spike", "covid_envelope" }; const char* ms[] { "modal", "springs", "waveguide" };
+    std::vector<Molecule> M (18);
+    for (int k = 0; k < 18; ++k) { std::ifstream f (std::string (v[1]) + "/" + names[k] + ".mol", std::ios::binary); std::vector<char> d ((std::istreambuf_iterator<char> (f)), {}); M[(size_t) k].load (d.data(), std::atoi (v[3]) != 0); }
     const double sr = 48000; auto S = std::make_unique<Synth>(); int bad = 0;
     const int k = std::atoi (v[2]); for (int m = 0; m < 3; ++m)
     {
@@ -42,16 +44,32 @@ int main (int, char** v)
         for (int note : { 24, 60, 96 }) for (float dec : { .05f, 10.f }) for (float dmp : { 0.f, 1.f }) for (float hard : { 0.f, 1.f })
         {
             Settings s; s.method = m; s.decay = dec; s.damping = dmp; s.hardness = hard; s.strike = .5f; s.listen = .3f;
-            S->prepare (sr); S->noteOn (M[(size_t) k], s, note, 1); std::vector<float> x (4800); double early = 0, late = 0;
+            s.allowBank = false; S->prepare (sr); S->noteOn (M[(size_t) k], s, note, 1); std::vector<float> x (4800); double early = 0, late = 0;
             for (int p = 0; p < 6; ++p) { S->render (x.data(), 4800); for (float y : x) { double z = std::isfinite (y) ? std::abs (y) : 1e9; (p < 3 ? early : late) = std::max (p < 3 ? early : late, z); } }
             if (early > 3 || late > early * 1.2 + 1e-4) { ++bad; printf ("   UNSTABLE note %d decay %.2f damp %.0f hard %.0f: %.3g -> %.3g\n", note, dec, dmp, hard, early, late); }
         }
     }
     // The three methods must agree: same soft low note, compared sample by sample over its first 100 ms
     {
-        std::array<std::vector<float>, 3> x; for (int m = 0; m < 3; ++m) { Settings s; s.method = m; s.hardness = 0; s.damping = .3f; x[(size_t) m].resize (4800); S->prepare (sr); S->noteOn (M[(size_t) k], s, 48, 1); S->render (x[(size_t) m].data(), 4800); }
+        std::array<std::vector<float>, 3> x; for (int m = 0; m < 3; ++m) { Settings s; s.method = m; s.hardness = 0; s.damping = .3f; s.allowBank = false; x[(size_t) m].resize (4800); S->prepare (sr); S->noteOn (M[(size_t) k], s, 48, 1); S->render (x[(size_t) m].data(), 4800); }
         auto match = [&x] (size_t a, size_t b) { double ab = 0, aa = 0, bb = 0; for (size_t q = 0; q < 4800; ++q) { ab += x[a][q] * x[b][q]; aa += x[a][q] * x[a][q]; bb += x[b][q] * x[b][q]; } return ab / std::sqrt (aa * bb); };
         const double sp = match (0, 1), wg = match (0, 2); printf ("agreement with resonators: springs %.3f, waveguide %.3f\n", sp, wg); bad += sp < .95 || wg < .8;
+    }
+    // The stand-in bank must match a direct simulation: ordinary strikes, dull and bright, over the first 150 ms
+    for (int m : { 1, 2 }) for (int note : { 40, 60 }) for (int ex : { Hit, Bow }) for (float ch : { 0.f, 1.f })
+    {
+        const auto& a = M[(size_t) k]; std::array<std::vector<float>, 2> x; std::array<double, 2> f {}; for (size_t way = 0; way < 2; ++way) { Settings s; s.method = m; s.excitation = ex; s.character = ch; s.hardness = .6f; s.allowBank = false; x[way].resize (7200); S->prepare (sr);
+            if (way == 0) f[0] = S->noteOn (a, s, note, 1); else { auto& v = S->voices[0]; f[1] = 440 * std::pow (2, (note - 69) / 12.0); v.start (a, s, f[1], 1, sr, true); } S->render (x[way].data(), 7200); }
+        if (std::abs (f[0] - f[1]) > .01) continue; // the direct one had to drop an octave
+        double ab = 0, aa = 0, bb = 0; for (size_t q = 0; q < 7200; ++q) { ab += x[0][q] * x[1][q]; aa += x[0][q] * x[0][q]; bb += x[1][q] * x[1][q]; } const double like = ab / std::sqrt (aa * bb), loud = 10 * std::log10 (bb / aa);
+        const bool ok = like > (m == 1 ? .97 : .9) && std::abs (loud) < 1; if (! ok) printf ("   STAND-IN %s note %d %s character %.0f: match %.3f, level %+.1f dB\n", ms[m], note, ex == Hit ? "strike" : "bow", ch, like, loud); bad += ! ok;
+    }
+    // Chords: eight notes across the keyboard all sound together, in every method, at the right pitch and within the CPU allowance
+    for (int m = 0; m < 3; ++m)
+    {
+        Settings s; s.method = m; s.decay = 8; s.damping = .05f; s.excitation = Bow; s.listenRight = .4f; S->prepare (sr); bool pitch = true; for (int n : { 31, 43, 50, 55, 62, 69, 79, 91 }) pitch &= std::abs (S->noteOn (M[(size_t) k], s, n, .3f) - 440 * std::pow (2, (n - 69) / 12.0)) < .01;
+        std::vector<float> l (24000), r (24000); const auto t0 = std::chrono::steady_clock::now(); for (int p = 0; p < 24000; p += 480) S->render (l.data() + p, r.data() + p, 480); const double cpu = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * 200;
+        int on = 0; for (auto& v : S->voices) on += v.active(); printf ("chord %-9s %d of 8 notes sounding, cpu %.0f%%%s\n", ms[m], on, cpu, on == 8 && pitch ? "" : "  BAD"); bad += on != 8 || ! pitch;
     }
     // Picture: quiet before the strike, starts at the struck atom, stays bounded, fades out
     {
@@ -62,5 +80,45 @@ int main (int, char** v)
         const bool ended = ! vib.update (m, 13, u); const bool ok = zero < 1e-6f && std::abs (u[(size_t) where]) < 1 && top > .3f && top < 30 && ended;
         printf ("picture    struck atom %d, first moves most at %d, brightest %.2f, fades out: %s\n", s.atom, where, top, ended ? "yes" : "NO"); bad += ! ok;
     }
+    // Excitations: level, tuning, held notes stay up and end after release. Then stereo. Then folding.
+    const auto& base = M[(size_t) k]; auto top = [] (const std::vector<float>& x, size_t from, size_t to) { double p = 0; for (size_t q = from; q < to; ++q) p = std::isfinite (x[q]) ? std::max (p, (double) std::abs (x[q])) : 1e9; return p; };
+    for (int m = 0; m < 3; ++m) for (int ex : { Noise, Bow }) for (float dec : { .3f, 4.f })
+    {
+        Settings s; s.method = m; s.excitation = ex; s.decay = dec; s.listenRight = .4f; S->prepare (sr); std::vector<float> l (48000), r (48000); const double f0 = S->noteOn (base, s, 60, 1);
+        S->render (l.data(), r.data(), 36000); S->noteOff (60); S->render (l.data() + 36000, r.data() + 36000, 12000);
+        const double early = top (l, 0, 12000), held = top (l, 24000, 36000), right = top (r, 0, 36000), end = top (l, 47000, 48000); bool ok = early > .02 && early < 2 && right > .02 && right < 2;
+        if (ex == Bow) { std::vector<float> part (l.begin() + 14400, l.begin() + 36000); const double t = tune (part, f0, sr); ok &= held > .03 && held < 1 && std::abs (t) <= 5 && (dec > 1 || end < held * .1); }
+        printf ("%-9s %-5s decay %.1f: early %.2f held %.2f right %.2f after release %.3f%s\n", ms[m], ex == Noise ? "noise" : "bow", dec, early, held, right, end, ok ? "" : "  BAD"); bad += ! ok;
+    }
+    for (int m = 0; m < 3; ++m) // the right channel is exactly what listening there alone would give
+    {
+        Settings a; a.method = m; a.listen = .9f; a.listenRight = .3f; Settings b = a; b.listen = .3f; b.listenRight = -1; std::vector<float> l (9600), r (9600), x (9600), y (9600);
+        S->prepare (sr); S->noteOn (base, a, 50, 1); S->render (l.data(), r.data(), 9600); S->prepare (sr); S->noteOn (base, b, 50, 1); S->render (x.data(), y.data(), 9600);
+        double d = 0, e = 0; for (size_t q = 0; q < 9600; ++q) { d = std::max (d, (double) std::abs (r[q] - x[q])); e = std::max (e, (double) std::abs (x[q] - y[q])); } if (d > 1e-4 || e > 0) { ++bad; printf ("STEREO wrong, method %d: %g %g\n", m, d, e); }
+    }
+    { // the molecule's own voice, with full character: level, tuning, both sides, every method and excitation
+        const auto t0 = std::chrono::steady_clock::now(); const auto w = voicing (base); const double took = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+        printf ("voice %-14s strike %.2f listen %.2f/%.2f hardness %.2f decay %.2f damping %.2f octaves %+d (%.0f ms)\n", names[k], w.strike, w.listen, w.listenRight, w.hardness, w.decay, w.damping, w.octaves, took * 1000); bad += took > .15;
+        for (int m = 0; m < 3; ++m) for (int ex : { Hit, Noise, Bow }) for (int note : { 36, 60, 84 })
+        {
+            Settings s; s.method = m; s.excitation = ex; s.character = 1; s.strike = w.strike; s.listen = w.listen; s.listenRight = w.listenRight; s.hardness = w.hardness; s.decay = w.decay; s.damping = w.damping;
+            S->prepare (sr); std::vector<float> l (36000), r (36000); const double f0 = S->noteOn (base, s, note, 1); S->render (l.data(), r.data(), 36000); const double a = top (l, 0, 36000), b = top (r, 0, 36000);
+            bool ok = a > .05 && a < 2.5 && b > .05 && b < 2.5; if (ex == Hit && note == 60 && k != 0) { const double t = tune (std::vector<float> (l.begin(), l.begin() + 24000), f0, sr); ok &= std::abs (t) <= 6; if (std::abs (t) > 6) printf ("   voice tuning %+.0fc\n", t); }
+            if (! ok) { ++bad; printf ("   VOICE level: %s excitation %d note %d: %.3f %.3f\n", ms[m], ex, note, a, b); }
+        }
+        Settings s; s.character = 1; s.octaves = -1; S->prepare (sr); const double lower = S->noteOn (base, s, 60, 1); bad += std::abs (lower - 130.8128) > .01;
+    }
+    if (base.folds())
+    {
+        for (float fold : { 1.f, .5f, .2f, 0.f })
+        {
+            const auto t0 = std::chrono::steady_clock::now(); const auto f = refold (base, fold); const double took = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count(); bool ok = true;
+            printf ("fold %.1f %.2fs overtones", fold, took); for (int q = 0; q < 6; ++q) printf (" %.2f", std::sqrt (f->lam[(size_t) q] / f->lam[0]));
+            if (fold == 1) for (int q = 0; q < 40 && q < base.m; ++q) ok &= std::abs (f->lam[(size_t) q] / base.lam[(size_t) q] - 1) < .002f;
+            for (int m = 0; m < 3; ++m) for (int note : { 36, 60 }) { Settings s; s.method = m; S->prepare (sr); std::vector<float> x (24000); const double f0 = S->noteOn (*f, s, note, 1); S->render (x.data(), 24000); const double p = top (x, 0, 24000); const int down = (int) std::lround (std::log2 (440 * std::pow (2, (note - 69) / 12.0) / f0)); if (down) printf (" [%s n%d %d down]", ms[m], note, down); if (p < .02 || p > 2) { ok = false; printf (" PEAK %s %.3f", ms[m], p); } }
+            puts (ok ? "" : "  BAD"); bad += ! ok;
+        }
+    }
+    else puts ("fold: no cross-links");
     printf ("problems: %d\n", bad); return bad != 0;
 }
