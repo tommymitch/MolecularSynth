@@ -5,7 +5,7 @@
 
 namespace mol
 {
-struct Strike { int molecule = 0, atom = 0; double f0 = 261.6, seconds = 0; float velocity = 1; Settings settings; };
+struct Strike { uint64_t molecule = 0; /* Molecule::id */ int atom = 0; double f0 = 261.6, seconds = 0; float velocity = 1; Settings settings; };
 
 class Vibration
 {
