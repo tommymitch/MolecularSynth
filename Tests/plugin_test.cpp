@@ -58,5 +58,15 @@ int main (int, char** v)
         printf ("  clicking on 60 atoms picked that atom %d times (others hidden behind a nearer one)\n", found); check ("picking", pick && found > 20);
         p->editorBeingDeleted (e.get());
     }
+    // Clean picture for the README
+    {
+        std::unique_ptr<juce::AudioProcessor> c (createPluginFilter()); set (*c, "molecule", 1 / 5.f); c->setRateAndBufferSizeDetails (48000, 512); c->prepareToPlay (48000, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> e (c->createEditorAndMakeActive()); dynamic_cast<MoleculeView*> (e->findChildWithID ("moleculeView"))->rotate ({ 60, 45 });
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.f), 0); c->processBlock (b, m);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (250);
+        auto img = e->createComponentSnapshot (e->getLocalBounds(), true, 2.f); juce::File f (juce::File (juce::String (v[1])).getChildFile ("screenshot.png")); f.deleteFile();
+        juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os); c->editorBeingDeleted (e.get());
+    }
     printf ("problems: %d\n", bad); return bad;
 }
