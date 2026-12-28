@@ -35,11 +35,11 @@ int main (int, char** v)
         { "HETATM    1  O   LIG A   1       0.000   0.000   0.000  1.00  0.00           O  \n", "single atom" }, { "HETATM    1  O   HOH A   1       0.000   0.000   0.000  1.00  0.00           O  \n", "only water" } })
     { const auto e = readPdb (text, s); check (! e.empty(), what + " -> " + e); }
     int failed = 0; for (size_t cut = 0; cut < dna.size(); cut += 997) { Structure t; readPdb (dna.substr (0, cut), t); failed += t.size() > Molecule::maxAtoms; } check (failed == 0, "files cut off at any point");
-    { // six-way joint uses the wider waveguide
+    { // an atom with six bonds
         std::string t; const float d[7][3] { { 0, 0, 0 }, { 2, 0, 0 }, { -2, 0, 0 }, { 0, 2, 0 }, { 0, -2, 0 }, { 0, 0, 2 }, { 0, 0, -2 } }; char l[100];
         for (int k = 0; k < 7; ++k) { snprintf (l, sizeof l, "HETATM%5d %-4s LIG A   1    %8.3f%8.3f%8.3f  1.00  0.00          %2s\n", k + 1, k ? "N" : "FE", (double) d[k][0], (double) d[k][1], (double) d[k][2], k ? "N" : "FE"); t += l; }
         t += "CONECT    1    2    3    4    5\nCONECT    1    6    7\n"; Structure q; const auto e = readPdb (t, q); check (e.empty() && q.size() == 7, "atom with six bonds " + e);
-        if (e.empty()) { const auto p = build (q); Synth y; y.prepare (48000); Settings g; g.method = Waveguide; y.noteOn (p->real, g, 60, 1); std::vector<float> x (48000); y.render (x.data(), 48000); float pk = 0; for (float z : x) pk = std::max (pk, std::isfinite (z) ? std::abs (z) : 1e9f); check (p->real.slots == 6 && pk > .001f && pk < 2, "it plays: peak " + std::to_string (pk)); }
+        if (e.empty()) { const auto p = build (q); Synth y; y.prepare (48000); Settings g; g.method = Waveguide; y.noteOn (p->real, g, 60, 1); std::vector<float> x (48000); y.render (x.data(), 48000); float pk = 0; for (float z : x) pk = std::max (pk, std::isfinite (z) ? std::abs (z) : 1e9f); check (p->real.first[4] >= 0 && pk > .001f && pk < 2, "it plays: peak " + std::to_string (pk)); }
     }
     printf ("problems: %d\n", bad); return bad != 0;
 }

@@ -1,8 +1,7 @@
 // Molecular synth engine (no JUCE). One bond network, three ways of making it sound:
 //   Modal      - the network's natural vibrations, solved in advance and played as resonators
 //   MassSpring - atoms are masses, bonds are springs, stepped in time (finite differences)
-//   Waveguide  - bonds are pairs of delay lines, atoms are scattering junctions
-// All three share tuning, damping, strike and level, so switching compares only the method.
+//   Waveguide  - bonds are tubes tuned to the note, joined at the atoms, so the molecule's vibrations gather round every harmonic
 #pragma once
 #include <algorithm>
 #include <array>
@@ -21,7 +20,7 @@ enum Excitation { Hit, Noise, Bow };
 struct Molecule
 {
     int n = 0, e = 0, m = 0;                 // atoms, directed bonds, modes
-    std::vector<int> src, dst, rev, first;   // directed bonds sorted by src; rev = the opposite direction
+    std::vector<int> src, dst, first;        // directed bonds sorted by src
     std::vector<int> element;                // C H N O S P, then the rest of the list in PdbLoader.h
     std::vector<char> weak;                  // hydrogen bonds, drawn thinner
     std::vector<char> link;                  // cross-links that the fold control loosens: hydrogen bonds and sulphur bridges
@@ -30,13 +29,11 @@ struct Molecule
     bool folds() const { return std::find (link.begin(), link.end(), 1) != link.end(); }
     std::vector<float> xyz, mass, k, lam, V; // k = bond strengths; V is [atom * m + mode]
     float lamMax = 0, massTotal = 0;
-    // Waveguide: each junction's share of every bond, plus a stub (a delay line back to itself) that supplies the
-    // rest of the atom's mass. With these weights its vibrations have exactly the same shapes as the masses and springs.
-    // Every atom gets the same number of slots (unused ones have no weight), which keeps the inner loop fast.
-    static constexpr int maxAtoms = 700, maxSlots = 6;
-    int slots = 4;                           // six only if some atom needs them, which is rare
+    static constexpr int maxAtoms = 700, maxSlots = 6; // most atoms, and most bonds to one atom
     uint64_t id = 0;                         // different for every molecule loaded
-    std::vector<float> share, stub; std::vector<int> from; float c = 1;
+    // Waveguide: how far a vibration advances along one tube, 0..pi. This is what a network of tubes meeting at the atoms gives,
+    // with atoms heavier than their share of bonds padded by a tube to themselves.
+    float c = 1;
     float theta (int mode) const { return 2 * std::asin (std::sqrt (std::min (1.f, lam[(size_t) mode] / (2 * c)))); }
 
     void load (const void* data, bool realAtoms)
@@ -65,20 +62,6 @@ struct Molecule
         first.assign ((size_t) n + 1, 0);
         for (int s : src) ++first[(size_t) s + 1];
         for (int i = 0; i < n; ++i) first[(size_t) i + 1] += first[(size_t) i];
-        slots = 4; for (int i = 0; i < n; ++i) if (first[(size_t) i + 1] - first[(size_t) i] > 4) slots = maxSlots;
-        rev.resize ((size_t) e);
-        for (int a = 0; a < e; ++a)
-            for (int b = first[(size_t) dst[(size_t) a]]; b < first[(size_t) dst[(size_t) a] + 1]; ++b)
-                if (dst[(size_t) b] == src[(size_t) a]) rev[(size_t) a] = b;
-        share.assign ((size_t) (n * slots), 0.f); from.resize ((size_t) (n * slots)); stub.resize ((size_t) n);
-        for (size_t q = 0; q < from.size(); ++q) from[q] = (int) q;
-        auto slotOf = [this] (int q) { return src[(size_t) q] * slots + q - first[(size_t) src[(size_t) q]]; };
-        for (int q = 0; q < e; ++q)
-        {
-            const auto s = (size_t) slotOf (q); from[s] = slotOf (rev[(size_t) q]);
-            share[s] = k[(size_t) q] / (c * mass[(size_t) src[(size_t) q]]);
-        }
-        for (size_t j = 0; j < (size_t) n; ++j) stub[j] = std::max (0.f, 1 - pull[j] / (c * mass[j]));
     }
     int atomAt (float pos) const { return std::clamp ((int) std::lround (pos * (float) (n - 1)), 0, n - 1); }
 };
@@ -118,10 +101,8 @@ class Voice
 public:
     void allocate()
     {
-        constexpr int maxAtoms = Molecule::maxAtoms;
         for (auto* v : { &a, &b, &c, &d, &g, &h }) v->assign ((size_t) maxResonators, 0);
-        ring.assign ((size_t) ringRoom, 0);
-        in.assign ((size_t) (maxAtoms * (Molecule::maxSlots + 1)), 0);
+        order.assign ((size_t) Molecule::maxAtoms, 0); g2.assign (order.size(), 0); h2.assign (order.size(), 0);
     }
     bool active() const { return mol != nullptr; }
     void stop() { mol = nullptr; last = lastR = 0; held = false; }
@@ -132,7 +113,7 @@ public:
 
     void start (const Molecule& molecule, const Settings& s, double f0, float velocity, double sampleRate, bool useBank, uint32_t randomSeed = 1)
     {
-        mol = &molecule; method = s.method; bank = useBank || method == Modal; sr = sampleRate; age = 0; last = lastR = 0; quiet = 0; excitation = s.excitation; held = excitation == Bow; releasedAt = 1e9; period = 1 / f0; seed = randomSeed * 2654435761u | 1u; noiseOld = noiseNew = noiseLow = 0;
+        mol = &molecule; method = s.method; bank = useBank || method != MassSpring; sr = sampleRate; age = 0; last = lastR = 0; quiet = 0; excitation = s.excitation; held = excitation == Bow; releasedAt = 1e9; period = 1 / f0; seed = randomSeed * 2654435761u | 1u; noiseOld = noiseNew = noiseLow = 0;
         i = mol->atomAt (s.strike); o = mol->atomAt (s.listen); o2 = s.listenRight < 0 ? o : mol->atomAt (s.listenRight);
         s0 = fadeRate (s, 1); hf = s.damping * s.damping;
         character = s.character; slope = 1 / (2 * std::sin (pi * f0 / sr)); before = beforeR = 0;
@@ -140,8 +121,8 @@ public:
         pulseSeconds = strikeSeconds (s.hardness, f0);
         noiseCoeff = 1 - std::exp (-2 * pi * std::min (0.45 * sr, 400 * std::pow (45.0, (double) s.hardness)) / sr); // hardness: 400 Hz to 18 kHz
         swell = std::min (2.5, 1 / (1 - std::exp (-s0 * swellSeconds))); // push harder at first, so slow-ringing molecules still speak promptly, but not so hard that the high overtones screech
-        level = velocity * normalise (f0, o); levelR = o2 == o ? level : velocity * normalise (f0, o2);
-        if (bank) startModal (f0); else if (method == MassSpring) startSprings (f0); else startWaveguide (f0);
+        listVibrations (f0); level = velocity * normalise (f0, g); levelR = o2 == o ? level : velocity * normalise (f0, h);
+        if (bank) startResonators(); else startSprings (f0);
     }
 
     void render (float* out, float* right, int num)
@@ -150,7 +131,7 @@ public:
         for (int k = 0; k < num; ++k)
         {
             if (excitation == Noise) nextNoise();
-            float y = bank ? tickModal() : method == MassSpring ? tickSprings() : tickWaveguide();
+            float y = bank ? tickResonators() : tickSprings();
             const float yr = other; last = shape (y, before) * level; lastR = o2 == o ? last : shape (yr, beforeR) * levelR;
             out[k] += last; if (right != nullptr) right[k] += lastR; peak = std::max (peak, std::max (std::abs (last), std::abs (lastR))); ++age;
         }
@@ -159,23 +140,17 @@ public:
     }
     float last = 0, lastR = 0;
     long age = 0;
-    int stepsPerSample() const { return bank ? 1 : method == MassSpring ? os : method == Waveguide ? (int) std::ceil (ticks) : 1; }
+    int stepsPerSample() const { return bank ? 1 : os; }
 
-    // How a note will be made, and roughly what share of a CPU core it takes (measured on Apple silicon). Mass-spring and waveguide
-    // notes too heavy to simulate directly are played by an equivalent bank of resonators instead, so that chords always fit.
+    // How a note will be made, and roughly what share of a CPU core it takes (measured on Apple silicon). Mass-spring notes too heavy
+    // to simulate directly are played by an equivalent bank of resonators instead, so that chords always fit.
     struct Plan { bool bank = true; double share = 0; };
-    static constexpr double noteBudget = 0.07; static constexpr int maxResonators = 3000;
-    static int resonatorLimit (double sr) { return std::min (maxResonators, (int) (noteBudget / (sr * 0.5e-9))); }
+    static constexpr double noteBudget = 0.07; static constexpr int maxResonators = 1700, maxHarmonics = 40;
+    static int tubeResonators (double sr) { return std::min (1600, (int) (noteBudget / (sr * 0.5e-9))); }
     static Plan plan (const Molecule& m, int method, double f0, double sr, bool allowBank)
     {
-        if (method == Modal) return { true, m.m * sr * 0.5e-9 };
-        double direct = m.e * sr * springSteps (m, f0, sr) * 0.7e-9, count = m.m;
-        if (method == Waveguide)
-        {
-            const double th = m.theta (0), delay = std::max (2.0, std::ceil (th * sr / (2 * pi * f0))); direct = m.n * delay * 2 * pi * f0 / th * 2.2e-9;
-            count = std::min ((double) resonatorLimit (sr), m.m * 0.9 * th * sr / (2 * pi * f0)); if (ringRows ((int) delay) * m.n * (m.slots + 1) > ringRoom) direct = 1e9;
-        }
-        const double bank = count * sr * 0.5e-9; return allowBank && direct > noteBudget && bank < direct ? Plan { true, bank } : Plan { false, direct };
+        const double bank = (method == Waveguide ? tubeResonators (sr) : m.m) * sr * 0.5e-9; if (method != MassSpring) return { true, bank };
+        const double direct = m.e * sr * springSteps (m, f0, sr) * 0.7e-9; return allowBank && direct > noteBudget && bank < direct ? Plan { true, bank } : Plan { false, direct };
     }
     double share = 0;
 
@@ -185,8 +160,6 @@ public:
         while (n < 64 && 4 * std::pow (std::sin (std::min (pi / 2, pi * f0 / (sr * n))), 2) * ratio >= 3.2) ++n;
         return n;
     }
-    static constexpr int ringRoom = 1 << 19; // floats
-    static int ringRows (int delay) { int r = 8; while (r < delay + 4) r *= 2; return r; } // power of two
     float shape (float y, float& prev) const { const float d = y - prev; prev = y; return y + character * ((float) slope * d - y); }
     double shapeGain (double w) const { return std::hypot (1 - character, character * slope * 2 * std::sin (std::min (w, pi) / 2)); }
     // How much sooner or later than usual a vibration fades, from how much it stretches weak links. 1 for the lowest.
@@ -208,73 +181,72 @@ public:
         noiseLow += noiseCoeff * (white - noiseLow); noiseOld = noiseNew; noiseNew = noiseLow;
     }
 
-    // Estimated loudness from the modes, so every molecule / method / note comes out at a similar level.
-    float normalise (double f0, int o) const
+    // Lists everything that will ring: frequency (c, per sample), fade (d, per second), and strength on each side (g, h).
+    void listVibrations (double f0)
     {
-        const bool wg = method == Waveguide; const int m = mol->m;
-        const float* Vi = mol->V.data() + i * m; const float* Vo = mol->V.data() + o * m;
-        const double w1 = 2 * pi * f0 / sr;
-        double sum = 0, floor = 0;
-        // Calls use (mode, frequency) for every vibration we can hear. In the waveguide each one repeats higher up, as the bonds' own echoes.
-        const double top = 0.9 * pi, th0 = wg ? mol->theta (0) : 1; auto each = [&] (bool echoes, auto use)
-        {
-            for (int k = 0; k < m; ++k)
-            {
-                const double w = w1 * (wg ? mol->theta (k) / th0 : std::sqrt (mol->lam[(size_t) k] / mol->lam[0])); if (w > top) break; use (k, w);
-                if (echoes) for (double lap = 2 * pi * w1 / th0, x = lap; x - w <= top; x += lap) { use (k, x - w); if (x + w <= top) use (k, x + w); }
-            }
-        };
-        auto fade = [&] (int k) { return s0 * (1 + hf * (mol->lam[(size_t) k] / mol->lam[0] - 1)) * looseness (k); };
-        if (excitation == Bow)
-        {
-            const bool echoes = wg && m * top * th0 / (pi * w1) < 6000; // only where there are few enough to add up quickly
-            std::array<double, 25> re {}, im {}, at {}, loss {}; int count = 0; for (int h = 1; h <= 24 && h * w1 < top; ++h) { count = h; at[(size_t) h] = 4 * std::pow (std::sin (h * w1 / 2), 2); loss[(size_t) h] = 2 * std::sin (h * w1) / sr; }
-            each (echoes, [&] (int k, double w)
-            {
-                const double own = 4 * std::pow (std::sin (w / 2), 2), f = fade (k), v = Vi[k] * Vo[k] * (w > 1.5 * w1 * std::sqrt (mol->lam[(size_t) k] / mol->lam[0]) && wg ? w1 / w : 1.0);
-                for (size_t h = 1; h <= (size_t) count; ++h) { const double a = own - at[h], b = loss[h] * f, d = a * a + b * b + 1e-30; re[h] += v * a / d; im[h] -= v * b / d; }
-            });
-            for (int h = 1; h <= count; ++h) { const auto q = (size_t) h; const double F = pulseSeconds * f0 * strikeSpectrum (h * f0 * pulseSeconds); sum += F * F * (re[q] * re[q] + im[q] * im[q]) * std::pow (shapeGain (h * w1), 2); if (h == 1) floor = std::pow (F / (loss[1] * fade (0) + 1e-30) / mol->massTotal, 2); }
-            return (float) (0.2 / std::sqrt (std::max (sum, 0.05 * floor) + 1e-30));
-        }
-        each (wg, [&] (int k, double w)
-        {
-            // Noise: the typical size of a random burst at this frequency, after its lowpass, less what fades during the burst
-            const double c1 = 1 - noiseCoeff, G = excitation == Noise ? std::sqrt (sr / 6 / (1 / burstSeconds + fade (k)) * noiseCoeff * noiseCoeff / (1 + c1 * c1 - 2 * c1 * std::cos (w))) : pulseSeconds * sr * 0.5 * strikeSpectrum (w * sr / (2 * pi) * pulseSeconds);
-            const double q = G * shapeGain (w) / (wg ? w : std::sin (w)); sum += std::pow (Vi[k] * Vo[k] * q, 2.0); floor += std::pow (q / mol->massTotal, 2.0);
-        });
-        return (float) (0.2 / std::sqrt (std::max (sum, 0.05 * floor) + 1e-30)); // floor: don't boost near-silent positions
-    }
-
-    //== Modal ==
-    void startModal (double f0)
-    {
-        count = 0; const int m = mol->m, most = std::min (maxResonators, std::max (m, resonatorLimit (sr)));
-        const double w1 = 2 * pi * f0 / sr, top = 0.9 * pi; auto add = [&] (int k, double w, double fadePerSample, double size)
-        {
-            if (count >= most) return; const auto q = (size_t) count++; const double rad = std::exp (-fadePerSample); c[q] = (float) (2 * rad * std::cos (w)); d[q] = (float) (-rad * rad); a[q] = b[q] = 0;
-            const auto kk = (size_t) k, mm = (size_t) m; const float in = mol->V[(size_t) i * mm + kk] * (float) size; g[q] = in * mol->V[(size_t) o * mm + kk]; h[q] = in * mol->V[(size_t) o2 * mm + kk];
-        };
+        count = 0; const int m = mol->m; const auto mm = (size_t) m; const double w1 = 2 * pi * f0 / sr, top = 0.9 * pi;
+        const float *Vi = mol->V.data() + (size_t) i * mm, *Vl = mol->V.data() + (size_t) o * mm, *Vr = mol->V.data() + (size_t) o2 * mm;
+        auto add = [&] (double w, double fade, double left, double right) { if (count >= maxResonators || w > top) return; const auto q = (size_t) count++; c[q] = (float) w; d[q] = (float) fade; g[q] = (float) left; h[q] = (float) right; };
         if (method != Waveguide)
         {
             const int steps = method == MassSpring ? springSteps (*mol, f0, sr) : 0; const double s1 = steps > 0 ? std::sin (w1 / (2 * steps)) : 0; // stepping through time bends mass-spring's high overtones slightly
-            for (int k = 0; k < m; ++k) { const double r2 = mol->lam[(size_t) k] / mol->lam[0], r = std::sqrt (r2), w = steps > 0 ? 2 * steps * std::asin (std::min (1.0, s1 * r)) : w1 * r; if (w > top) break; add (k, w, s0 * (1 + hf * (r2 - 1)) * looseness (k) / sr, 1); }
+            for (int k = 0; k < m; ++k)
+            {
+                const double r2 = mol->lam[(size_t) k] / mol->lam[0], r = std::sqrt (r2), w = steps > 0 ? 2 * steps * std::asin (std::min (1.0, s1 * r)) : w1 * r; if (w > top) break;
+                add (w, s0 * (1 + hf * (r2 - 1)) * looseness (k), Vi[k] * Vl[k], Vi[k] * Vr[k]);
+            }
             return;
         }
-        // The waveguide's own vibrations: each repeats higher up as the bonds' echoes, and fades as its delay lines and filter would make it.
-        const double th = mol->theta (0), delay = std::max (2.0, std::ceil (th / w1)), perSample = delay * w1 / th, hop = delay / (perSample * sr), wt = w1 / perSample, lap = 2 * pi * w1 / th;
-        const double soft = std::min (0.25, s0 * hf * hop / (wt * wt)), steady = s0 * hop - soft * wt * wt; auto echo = [&] (int k, double w)
+        // Tubes: every bond is one cycle of the note long. A wave crossing tube after tube comes back in step with itself at each harmonic of
+        // the note, and just above and below it for each vibration of the molecule. Losses at the joints make the wider ones fade sooner.
+        const int harmonics = std::max (1, std::min (maxHarmonics, (int) (top / w1))), most = std::min (m, (tubeResonators (sr) / harmonics - 1) / 2);
+        auto joint = [this] (int k) { return 12.0 * (1 - std::cos (mol->theta (k))); };
+        for (int k = 0; k < m; ++k) { order[(size_t) k] = k; b[(size_t) k] = (float) (std::abs (Vi[k]) * (std::abs (Vl[k]) + std::abs (Vr[k])) / (1 + joint (k))); }
+        std::partial_sort (order.begin(), order.begin() + most, order.begin() + m, [this] (int x, int y) { return b[(size_t) x] > b[(size_t) y]; });
+        double sum[2] {}, big[2] {}; for (int q = 0; q < most; ++q) { const auto k = order[(size_t) q]; for (int side = 0; side < 2; ++side) { const double v = Vi[k] * (side ? Vr : Vl)[k]; sum[side] += 2 * v * v; big[side] = std::max (big[side], std::abs (v)); } }
+        double middle[2]; for (int side = 0; side < 2; ++side) middle[side] = std::max ({ 1.0 / mol->massTotal, 2.0 * big[side], 0.7 * std::sqrt (sum[side]) }); // the whole molecule moving as one: the harmonic itself, kept strong enough to carry the pitch
+        // A real wave would take a cycle per bond to reach the listener, far too late on low notes. So the signs are chosen to have the vibrations
+        // already spread out when the note starts: their sizes are the molecule's own, and together they begin at a moderate level.
+        for (int side = 0; side < 2; ++side) { double soFar = 0; auto& to = side ? h2 : g2; for (int q = 0; q < most; ++q) { const auto k = (size_t) order[(size_t) q]; const double v = std::abs (Vi[k] * (side ? Vr : Vl)[k]), way = 2 * soFar > 0.5 * std::sqrt (sum[side]) ? -1 : 1; soFar += way * v; to[(size_t) q] = (float) (way * v); } }
+        for (int j = 1; j <= harmonics; ++j)
         {
-            const double kept = 1 - 2 * soft * (1 - std::cos (w / perSample)); if (kept < 1e-3) return; // gone at once
-            const double leak = 60 / sr; add (k, w, (steady - std::log (kept)) / (hop * sr), std::sin (w) / std::hypot (w, leak));
-        };
-        for (double base = 0; base - pi * w1 / th < top && count < most; base += lap) // lowest frequencies first, in case there are too many
-        {
-            if (base > 0) for (int k = m; --k >= 0;) if (const double w = base - w1 * mol->theta (k) / th; w <= top) echo (k, w);
-            for (int k = 0; k < m; ++k) { const double w = base + w1 * mol->theta (k) / th; if (w > top) break; echo (k, w); }
+            const double flip = std::cos (pi * j * j / harmonics) < 0 ? -1 : 1; // stops all the harmonics peaking at the same moment
+            add (j * w1, s0 * (1 + hf * (j * j - 1)), flip * middle[0], flip * middle[1]);
+            for (int q = 0; q < most; ++q) for (double way : { -1.0, 1.0 })
+            {
+                const int k = order[(size_t) q]; const double r = j + way * mol->theta (k) / (2 * pi); add (r * w1, s0 * (1 + hf * std::max (0.0, r * r - 1) + joint (k)), flip * g2[(size_t) q], flip * h2[(size_t) q]);
+            }
         }
     }
-    float tickModal()
+    // Estimated loudness, so every molecule / method / note comes out at a similar level.
+    float normalise (double f0, const std::vector<float>& size) const
+    {
+        const double w1 = 2 * pi * f0 / sr, top = 0.9 * pi; double sum = 0, floor = 0;
+        if (excitation == Bow)
+        {
+            std::array<double, 25> re {}, im {}, at {}, loss {}; int harmonics = 0; for (int j = 1; j <= 24 && j * w1 < top; ++j) { harmonics = j; at[(size_t) j] = 4 * std::pow (std::sin (j * w1 / 2), 2); loss[(size_t) j] = 2 * std::sin (j * w1) / sr; }
+            for (size_t q = 0; q < (size_t) count; ++q)
+            {
+                const double own = 4 * std::pow (std::sin (c[q] / 2), 2); for (size_t j = 1; j <= (size_t) harmonics; ++j) { const double x = own - at[j], y = loss[j] * d[q], z = x * x + y * y + 1e-30; re[j] += size[q] * x / z; im[j] -= size[q] * y / z; }
+            }
+            for (int j = 1; j <= harmonics; ++j) { const auto q = (size_t) j; const double F = pulseSeconds * f0 * strikeSpectrum (j * f0 * pulseSeconds); sum += F * F * (re[q] * re[q] + im[q] * im[q]) * std::pow (shapeGain (j * w1), 2); if (j == 1) floor = std::pow (F / (loss[1] * s0 + 1e-30) / mol->massTotal, 2); }
+        }
+        else for (size_t q = 0; q < (size_t) count; ++q)
+        {
+            double strength = size[q]; while (method != Waveguide && q + 1 < (size_t) count && c[q + 1] - c[q] < 1e-4f * c[q]) strength += size[++q]; // symmetrical molecules have vibrations at the same pitch, which add up or cancel
+            // Noise: the typical size of a random burst at this frequency, after its lowpass, less what fades during the burst
+            const double w = c[q], c1 = 1 - noiseCoeff, G = excitation == Noise ? std::sqrt (sr / 6 / (1 / burstSeconds + d[q]) * noiseCoeff * noiseCoeff / (1 + c1 * c1 - 2 * c1 * std::cos (w))) : pulseSeconds * sr * 0.5 * strikeSpectrum (w * sr / (2 * pi) * pulseSeconds);
+            const double one = G * shapeGain (w) / std::sin (w); sum += std::pow (strength * one, 2.0); floor += std::pow (one / mol->massTotal, 2.0);
+        }
+        return (float) (0.2 / std::sqrt (std::max (sum, 0.05 * floor) + 1e-30)); // floor: don't boost near-silent positions
+    }
+
+    //== Resonators ==
+    void startResonators()
+    {
+        for (size_t q = 0; q < (size_t) count; ++q) { const double w = c[q], rad = std::exp (-d[q] / sr); c[q] = (float) (2 * rad * std::cos (w)); d[q] = (float) (-rad * rad); a[q] = b[q] = 0; }
+    }
+    float tickResonators()
     {
         const float F = (float) push (age / sr, 1);
         float* __restrict x = a.data(); float* __restrict y = b.data(); const float* C = c.data(); const float* Dd = d.data(); const float* G = g.data(); const float* H = h.data();
@@ -329,78 +301,14 @@ public:
         other = a[(size_t) o2]; return a[(size_t) o];
     }
 
-    //== Waveguide ==
-    void startWaveguide (double f0)
-    {
-        // The network runs at its own clock, chosen so a whole number of ticks per bond gives exact tuning.
-        const double th = mol->theta (0);
-        D = std::max ((int) std::ceil (th * sr / (2 * pi * f0)), 2); rows = ringRows (D);
-        const double rate = D * 2 * pi * f0 / th; ticks = rate / sr; tickLen = 1 / rate;
-        const double w1 = 2 * pi * f0 / rate, hop = D / rate;
-        fir = (float) std::min (0.25, s0 * hf * hop / (w1 * w1));  // linear-phase lowpass, never above unity gain
-        gain = (float) std::exp (-(s0 * hop - fir * w1 * w1));      // the rest of the fundamental's fade, so low notes end on time too
-        const auto row = (size_t) (mol->n * (mol->slots + 1)); // only the last D + 2 rows are read before being written
-        std::fill_n (ring.begin() + (long) (row * (size_t) (rows - D - 2)), row * (size_t) (D + 2), 0.f);
-        w = 0; phase = 0; integ = integ2 = 0; hist.fill (0); hist2.fill (0);
-    }
-    template <int slots> float networkTick()
-    {
-        const int n = mol->n, B = n * slots, E = B + n; /* bonds, then one stub per atom */ const int mask = rows - 1;
-        const float* r0 = ring.data() + (size_t) ((w - D + 1) & mask) * (size_t) E;
-        const float* r1 = ring.data() + (size_t) ((w - D) & mask) * (size_t) E;
-        const float* r2 = ring.data() + (size_t) ((w - D - 1) & mask) * (size_t) E;
-        float* now = ring.data() + (size_t) (w & mask) * (size_t) E;
-        const int* from = mol->from.data();
-        const float mid = gain * (1 - 2 * fir), side = gain * fir;
-        const float F = (float) (push (w * tickLen, std::clamp (w * tickLen * sr - (double) age, 0.0, 1.0)) / ticks * D * 0.5); // D/2: each bond only passes the strike on once per D ticks
-        const float mean = F / mol->massTotal, kick = F / mol->mass[(size_t) i];
-        const float* share = mol->share.data(); const float* stub = mol->stub.data();
-        float result = 0, result2 = 0;
-        float* __restrict x = in.data();
-        for (int q = 0; q < E; ++q) x[q] = mid * r1[q] + side * (r0[q] + r2[q]);
-        for (int j = 0; j < n; ++j)
-        {
-            const int* f = from + j * slots; const float* w = share + j * slots; float y[slots];
-            for (int q = 0; q < slots; ++q) y[q] = x[f[q]];
-            float sum = stub[j] * x[B + j]; for (int q = 0; q < slots; ++q) sum += w[q] * y[q];
-            const float vel = 2 * sum + (j == i ? kick : 0.f) - mean;
-            for (int q = 0; q < slots; ++q) now[j * slots + q] = vel - y[q];
-            now[B + j] = vel - x[B + j];
-            if (j == o) result = vel;
-            if (j == o2) result2 = vel;
-        }
-        ++w;
-        // Junctions carry velocity; integrate to displacement to match the other two methods.
-        integ = integ * (float) (1 - 60 * tickLen) + result * (float) (1 / ticks);
-        integ2 = integ2 * (float) (1 - 60 * tickLen) + result2 * (float) (1 / ticks);
-        return integ;
-    }
-    float tickWaveguide()
-    {
-        for (phase += ticks; phase >= 1; phase -= 1) 
-        {
-            for (auto* p : { &hist, &hist2 }) std::copy (p->begin() + 1, p->end(), p->begin());
-            hist[3] = mol->slots == 4 ? networkTick<4>() : networkTick<Molecule::maxSlots>(); hist2[3] = integ2;
-        }
-        if (o2 != o) other = between (hist2, (float) phase);
-        return between (hist, (float) phase);
-    }
-    static float between (const std::array<float, 4>& hist, float x)
-    {
-        const float c0 = hist[1], c1 = .5f * (hist[2] - hist[0]);
-        const float c2 = hist[0] - 2.5f * hist[1] + 2 * hist[2] - .5f * hist[3], c3 = .5f * (hist[3] - hist[0]) + 1.5f * (hist[1] - hist[2]);
-        return ((c3 * x + c2) * x + c1) * x + c0;
-    }
-
     const Molecule* mol = nullptr;
-    std::vector<float> a, b, c, d, g, h, ring, in;
-    std::array<float, 4> hist {}, hist2 {};
-    double sr = 48000, s0 = 1, hf = 0, pulseSeconds = 0.001, ticks = 1, tickLen = 0, phase = 0;
-    float level = 0, kL = 0, kLp = 0, kD = 0, gain = 1, fir = 0, integ = 0, integ2 = 0, other = 0, levelR = 0, character = 0, before = 0, beforeR = 0;
+    std::vector<float> a, b, c, d, g, h, g2, h2; std::vector<int> order;
+    double sr = 48000, s0 = 1, hf = 0, pulseSeconds = 0.001;
+    float level = 0, kL = 0, kLp = 0, kD = 0, other = 0, levelR = 0, character = 0, before = 0, beforeR = 0;
     double slope = 1, period = 1, releasedAt = 0, swell = 1, noiseOld = 0, noiseNew = 0, noiseLow = 0, noiseCoeff = 1;
     uint32_t seed = 1; bool held = false; int excitation = Hit, o2 = 0;
-    int method = 0, i = 0, o = 0, count = 0, os = 1, D = 2, rows = 8; bool bank = true;
-    long w = 0, sub = 0, quiet = 0;
+    int method = 0, i = 0, o = 0, count = 0, os = 1; bool bank = true;
+    long sub = 0, quiet = 0;
 };
 
 class Synth

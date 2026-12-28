@@ -21,7 +21,7 @@ class MoleculeView : public juce::Component, private juce::Timer
 public:
     static inline const juce::Colour ink = look::ink, strikeColour = look::excite, listenColour = look::listen, bondColour { 0xff7d8a98 }, atomColour { 0xffc4ccd4 }, plusColour { 0xffff3d9a }, minusColour { 0xff35e08a };
     static inline const std::vector<juce::Colour> elementColours { atomColour, juce::Colour (0xffffffff), juce::Colour (0xff5b7cff), // C H N O S P
-                                                                    juce::Colour (0xffff5544), juce::Colour (0xffffd93b), juce::Colour (0xffff8c1a), juce::Colour (0xffb98cff) }; // violet: anything else
+                                                                    juce::Colour (0xffff5544), juce::Colour (0xffffd93b), juce::Colour (0xffff8c1a), juce::Colour (0xffb98cff), juce::Colour (0xffb8e986) }; // violet: anything else; pale green: chlorine
 
     // Finds a molecule by menu position and real atoms on / off. May return nullptr: nothing loaded yet.
     using Finder = std::function<const mol::Molecule* (int, bool)>;
@@ -172,7 +172,7 @@ private:
     }
     const juce::Image& ball (int element, float amount, float fog)
     {
-        element = std::min (element, 6); auto& set = balls[(size_t) element]; if (set.empty()) makeBalls ((size_t) element);
+        element = element == 7 ? 7 : std::min (element, 6); auto& set = balls[(size_t) element]; if (set.empty()) makeBalls ((size_t) element);
         const float t = std::tanh (1.4f * std::abs (amount)); const int k = juce::roundToInt ((amount < 0 ? -t : t) * glowSteps), f = juce::jlimit (0, fogSteps - 1, juce::roundToInt (fog * fogSteps) - 1);
         return set[(size_t) (f * (2 * glowSteps + 1) + k + glowSteps)];
     }
@@ -215,7 +215,7 @@ private:
 
     juce::AudioProcessorValueTreeState& state; StrikeQueue& queue; Finder finder; juce::CriticalSection& lock; 
     uint64_t shown = 0; mol::Vibration vibration; std::vector<float> u; std::vector<Point> pts;
-    std::vector<std::pair<float, int>> order; std::array<std::vector<juce::Image>, 6 + 1> balls; // one set per element, the last for all the rarer ones
+    std::vector<std::pair<float, int>> order; std::array<std::vector<juce::Image>, 6 + 2> balls; // one set per element colour
     std::array<float, 5> seen {}; juce::RangedAudioParameter* carried = nullptr;
     const juce::String hint { "Click an atom to strike there. Drag the rings to move them, or drag anywhere else to turn." };
     Matrix turn = start(); float zoom = 1, size = 1, bond = 1; bool flat = false, ringing = false; juce::Point<float> lastDrag;

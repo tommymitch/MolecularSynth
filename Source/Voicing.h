@@ -7,13 +7,15 @@ namespace mol
 {
 struct Voicing { float strike = .12f, listen = 1, listenRight = .45f, hardness = .5f, decay = 1.5f, damping = .2f; int octaves = 0; };
 
-inline int sizeOctaves (const Molecule& m) { return (int) std::lround (-std::log2 (m.massTotal / 90) / 2); } // for the size tuning switch: big is low
+inline int sizeOctaves (const Molecule& m) { return std::clamp ((int) std::lround (-std::log2 (m.massTotal / 90) / 2), -2, 2); } // for the size tuning switch: big is low
 inline Voicing voicing (const Molecule& m)
 {
     Voicing v; const int modes = std::min (40, m.m); double loose = 0, hydrogen = 0, strong = 0; const int low = std::min (10, m.m);
     for (int k = 0; k < low; ++k) loose += m.weakShare[(size_t) k] / low;               // how much the slow vibrations lean on weak links
     for (int e : m.element) hydrogen += e == 1; hydrogen /= m.n;
-    for (char w : m.weak) strong += w ? 0 : 0.5; const double rigid = std::max (0.0, (strong - m.n + 1) / m.n); // closed loops of strong bonds, per atom
+    for (char w : m.weak) strong += w ? 0 : 0.5;
+    if (strong < 0.75 * (m.n - 1)) { strong = m.e / 2; loose = 0; hydrogen = 0; } // ice, say: the weak links are not extras but what holds it together
+    const double rigid = std::max (0.0, (strong - m.n + 1) / m.n); // closed loops of strong bonds, per atom
     double across[3] {}; for (int j = 0; j < m.n; ++j) for (size_t c = 0; c < 3; ++c) across[c] += std::pow (m.xyz[(size_t) j * 3 + c], 2) / m.n; // the loader lines the longest side up with x
     const double slender = std::max (0.0, 1 - std::sqrt ((across[1] + across[2]) / (across[0] + 1e-12))); // 1: a line, 0: as wide as it is long
     v.decay = (float) std::clamp (1.4 * std::pow (2, 4.4 * rigid - 5 * loose - 1.6 * hydrogen + 2.2 * slender), 0.12, 9.0); // stiff cages and long ropes ring on, floppy folds do not

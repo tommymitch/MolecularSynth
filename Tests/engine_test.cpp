@@ -1,4 +1,4 @@
-// Usage: engine_test <Resources folder> <molecule 0-17> <0 shape only, 1 real atoms>. Checks tuning, stability, level and CPU for every method x molecule.
+// Usage: engine_test <Resources folder> <molecule 0-22> <0 shape only, 1 real atoms>. Checks tuning, stability, level and CPU for every method x molecule.
 #include "../Source/PdbLoader.h"
 #include "../Source/Vibration.h"
 #include "../Source/Voicing.h"
@@ -19,9 +19,9 @@ static double tune (const std::vector<float>& x, double f0, double sr)
 }
 int main (int, char** v)
 {
-    const char* names[] { "graphene", "buckyball", "nanotube", "helicene", "chain", "lysozyme", "dendrimer", "diamond", "dna", "insulin", "collagen", "gfp", "olanzapine", "lsd", "serotonin", "hiv_protease", "covid_spike", "covid_envelope" }; const char* ms[] { "modal", "springs", "waveguide" };
-    std::vector<Molecule> M (18);
-    for (int k = 0; k < 18; ++k) { std::ifstream f (std::string (v[1]) + "/" + names[k] + ".mol", std::ios::binary); std::vector<char> d ((std::istreambuf_iterator<char> (f)), {}); M[(size_t) k].load (d.data(), std::atoi (v[3]) != 0); }
+    const char* names[] { "graphene", "buckyball", "nanotube", "helicene", "chain", "lysozyme", "dendrimer", "diamond", "dna", "insulin", "collagen", "gfp", "olanzapine", "lsd", "serotonin", "hiv_protease", "covid_spike", "covid_envelope", "cyclodextrin", "carbon_ring", "salt", "ice", "hiv_capsid" }; const char* ms[] { "modal", "springs", "waveguide" };
+    std::vector<Molecule> M (23);
+    for (int k = 0; k < 23; ++k) { std::ifstream f (std::string (v[1]) + "/" + names[k] + ".mol", std::ios::binary); std::vector<char> d ((std::istreambuf_iterator<char> (f)), {}); M[(size_t) k].load (d.data(), std::atoi (v[3]) != 0); }
     const double sr = 48000; auto S = std::make_unique<Synth>(); int bad = 0;
     const int k = std::atoi (v[2]); for (int m = 0; m < 3; ++m)
     {
@@ -46,23 +46,28 @@ int main (int, char** v)
             Settings s; s.method = m; s.decay = dec; s.damping = dmp; s.hardness = hard; s.strike = .5f; s.listen = .3f;
             s.allowBank = false; S->prepare (sr); S->noteOn (M[(size_t) k], s, note, 1); std::vector<float> x (4800); double early = 0, late = 0;
             for (int p = 0; p < 6; ++p) { S->render (x.data(), 4800); for (float y : x) { double z = std::isfinite (y) ? std::abs (y) : 1e9; (p < 3 ? early : late) = std::max (p < 3 ? early : late, z); } }
-            if (early > 3 || late > early * 1.2 + 1e-4) { ++bad; printf ("   UNSTABLE note %d decay %.2f damp %.0f hard %.0f: %.3g -> %.3g\n", note, dec, dmp, hard, early, late); }
+            if (early > 3 || late > early * (m == 2 ? 2.5 : 1.2) + 1e-4) /* the waveguide's close pairs beat slowly, so it may swell */ { ++bad; printf ("   UNSTABLE note %d decay %.2f damp %.0f hard %.0f: %.3g -> %.3g\n", note, dec, dmp, hard, early, late); }
         }
     }
-    // The three methods must agree: same soft low note, compared sample by sample over its first 100 ms
+    // Mass-spring must agree with the resonators, and the waveguide must not: same soft low note over its first 100 ms
     {
         std::array<std::vector<float>, 3> x; for (int m = 0; m < 3; ++m) { Settings s; s.method = m; s.hardness = 0; s.damping = .3f; s.allowBank = false; x[(size_t) m].resize (4800); S->prepare (sr); S->noteOn (M[(size_t) k], s, 48, 1); S->render (x[(size_t) m].data(), 4800); }
         auto match = [&x] (size_t a, size_t b) { double ab = 0, aa = 0, bb = 0; for (size_t q = 0; q < 4800; ++q) { ab += x[a][q] * x[b][q]; aa += x[a][q] * x[a][q]; bb += x[b][q] * x[b][q]; } return ab / std::sqrt (aa * bb); };
-        const double sp = match (0, 1), wg = match (0, 2); printf ("agreement with resonators: springs %.3f, waveguide %.3f\n", sp, wg); bad += sp < .95 || wg < .8;
+        const double sp = match (0, 1), wg = match (0, 2); printf ("agreement with resonators: springs %.3f, waveguide %.3f\n", sp, wg); bad += sp < .95 || wg > .9;
     }
     // The stand-in bank must match a direct simulation: ordinary strikes, dull and bright, over the first 150 ms
-    for (int m : { 1, 2 }) for (int note : { 40, 60 }) for (int ex : { Hit, Bow }) for (float ch : { 0.f, 1.f })
+    for (int m : { 1 }) for (int note : { 40, 60 }) for (int ex : { Hit, Bow }) for (float ch : { 0.f, 1.f })
     {
         const auto& a = M[(size_t) k]; std::array<std::vector<float>, 2> x; std::array<double, 2> f {}; for (size_t way = 0; way < 2; ++way) { Settings s; s.method = m; s.excitation = ex; s.character = ch; s.hardness = .6f; s.allowBank = false; x[way].resize (7200); S->prepare (sr);
             if (way == 0) f[0] = S->noteOn (a, s, note, 1); else { auto& v = S->voices[0]; f[1] = 440 * std::pow (2, (note - 69) / 12.0); v.start (a, s, f[1], 1, sr, true); } S->render (x[way].data(), 7200); }
         if (std::abs (f[0] - f[1]) > .01) continue; // the direct one had to drop an octave
         double ab = 0, aa = 0, bb = 0; for (size_t q = 0; q < 7200; ++q) { ab += x[0][q] * x[1][q]; aa += x[0][q] * x[0][q]; bb += x[1][q] * x[1][q]; } const double like = ab / std::sqrt (aa * bb), loud = 10 * std::log10 (bb / aa);
         const bool ok = like > (m == 1 ? .97 : .9) && std::abs (loud) < 1; if (! ok) printf ("   STAND-IN %s note %d %s character %.0f: match %.3f, level %+.1f dB\n", ms[m], note, ex == Hit ? "strike" : "bow", ch, like, loud); bad += ! ok;
+    }
+    { // the waveguide is harmonic: energy sits at whole multiples of the note, whatever the molecule
+        Settings s; s.method = Waveguide; s.character = 1; s.decay = 3; s.hardness = .8f; S->prepare (sr); const double f0 = S->noteOn (M[(size_t) k], s, 60, 1); std::vector<float> x (48000); S->render (x.data(), 48000); double near = 0, all = 0;
+        for (double f = f0 * .3; f < f0 * 10.5; f += f0 / 40) { double re = 0, im = 0; const double w = 2 * pi * f / sr, cs = std::cos (w), sn = std::sin (w); double c = 1, d = 0; for (size_t q = 9600; q < 48000; ++q) { const double h = .5 - .5 * std::cos (2 * pi * (double) (q - 9600) / 38400); re += h * c * x[q]; im += h * d * x[q]; const double t = c * cs - d * sn; d = c * sn + d * cs; c = t; } const double p = re * re + im * im, r = f / f0; all += p; if (std::abs (r - std::round (r)) < .13 && r > .8) near += p; }
+        printf ("waveguide  energy near the harmonics %.0f%%\n", 100 * near / all); bad += near / all < .8;
     }
     // Chords: eight notes across the keyboard all sound together, in every method, at the right pitch and within the CPU allowance
     for (int m = 0; m < 3; ++m)
@@ -90,7 +95,12 @@ int main (int, char** v)
         if (ex == Bow) { std::vector<float> part (l.begin() + 14400, l.begin() + 36000); const double t = tune (part, f0, sr); ok &= held > .03 && held < 1 && std::abs (t) <= 5 && (dec > 1 || end < held * .1); }
         printf ("%-9s %-5s decay %.1f: early %.2f held %.2f right %.2f after release %.3f%s\n", ms[m], ex == Noise ? "noise" : "bow", dec, early, held, right, end, ok ? "" : "  BAD"); bad += ! ok;
     }
-    for (int m = 0; m < 3; ++m) // the right channel is exactly what listening there alone would give
+    { // the waveguide picks its vibrations to suit both sides, so there the check is that swapping the listening points swaps the channels
+        Settings a; a.method = Waveguide; a.listen = .9f; a.listenRight = .3f; Settings b = a; std::swap (b.listen, b.listenRight); std::vector<float> l (9600), r (9600), x (9600), y (9600);
+        S->prepare (sr); S->noteOn (base, a, 50, 1); S->render (l.data(), r.data(), 9600); S->prepare (sr); S->noteOn (base, b, 50, 1); S->render (x.data(), y.data(), 9600);
+        double d = 0; for (size_t q = 0; q < 9600; ++q) d = std::max ({ d, (double) std::abs (l[q] - y[q]), (double) std::abs (r[q] - x[q]) }); if (d > 1e-4) { ++bad; printf ("STEREO wrong, waveguide swap: %g\n", d); }
+    }
+    for (int m = 0; m < 2; ++m) // the right channel is exactly what listening there alone would give
     {
         Settings a; a.method = m; a.listen = .9f; a.listenRight = .3f; Settings b = a; b.listen = .3f; b.listenRight = -1; std::vector<float> l (9600), r (9600), x (9600), y (9600);
         S->prepare (sr); S->noteOn (base, a, 50, 1); S->render (l.data(), r.data(), 9600); S->prepare (sr); S->noteOn (base, b, 50, 1); S->render (x.data(), y.data(), 9600);

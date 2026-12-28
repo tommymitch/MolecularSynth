@@ -24,10 +24,15 @@ static const std::vector<Entry> library {
     { "Serotonin", BinaryData::serotonin_mol, "a messenger in the brain, every atom" },
     { "HIV protease", BinaryData::hiv_protease_mol, "two matching halves, the target of many HIV drugs" },
     { "COVID spike tip", BinaryData::covid_spike_mol, "the part of the virus that grips our cells" },
-    { "COVID envelope protein", BinaryData::covid_envelope_mol, "a ring of five spirals around a tiny pore" } };
+    { "COVID envelope protein", BinaryData::covid_envelope_mol, "a ring of five spirals around a tiny pore" },
+    { "Cyclodextrin", BinaryData::cyclodextrin_mol, "seven sugars joined in a ring" },
+    { "Carbon ring", BinaryData::carbon_ring_mol, "60 carbon atoms in a loop" },
+    { "Salt", BinaryData::salt_mol, "a crystal of sodium and chlorine" },
+    { "Ice", BinaryData::ice_mol, "96 water molecules locked in place" },
+    { "HIV capsid", BinaryData::hiv_capsid_mol, "the virus's shell: one point for each ring of proteins" } };
 static const int loadedIndex = 9;
 static const std::vector<std::pair<const char*, std::vector<int>>> menu {
-    { "Carbon", { 0, 2, 1, 7, 3 } }, { "Chains and branches", { 4, 6 } }, { "Brain chemistry", { 15, 14, 13 } }, { "Proteins", { 10, 11, 5, 12 } }, { "Viruses", { 16, 17, 18 } }, { "DNA", { 8 } }, { "Your own", { 9 } } };
+    { "Carbon", { 0, 2, 1, 3 } }, { "Crystals", { 7, 21, 22 } }, { "Chains, rings and branches", { 4, 20, 19, 6 } }, { "Brain chemistry", { 15, 14, 13 } }, { "Proteins", { 10, 11, 5, 12 } }, { "Viruses", { 23, 16, 17, 18 } }, { "DNA", { 8 } }, { "Your own", { 9 } } };
 static juce::StringArray moleculeNames() { juce::StringArray n; for (auto& e : library) n.add (e.name); return n; }
 
 // Every molecule as a pure shape (all atoms and bonds alike), and again with real masses and bond strengths.
@@ -265,7 +270,7 @@ public:
         caption.setFont (look::font (14)); caption.setBorderSize ({ 0, 0, 0, 0 }); caption.setMinimumHorizontalScale (0.8f);
         realLink = std::make_unique<Button> (p.state, "realAtoms", real); stereoLink = std::make_unique<Button> (p.state, "stereo", stereo); sizeLink = std::make_unique<Button> (p.state, "sizeTuning", sizes); sizes.setColour (juce::ToggleButton::tickColourId, look::molecule); sizes.setTooltip ("Big molecules play lower and small ones higher, in whole octaves."); real.setColour (juce::ToggleButton::tickColourId, look::molecule); stereo.setColour (juce::ToggleButton::tickColourId, look::listen);
         real.setTooltip ("On: real atomic weights and bond strengths. Off: only the shape counts."); stereo.setTooltip ("Listen at two atoms, L and R. Drag their rings to move them.");
-        method.setTooltips ({ "The molecule's vibrations, worked out in advance", "Atoms as weights, bonds as springs", "Bonds as echoing pipes: richest, but the heaviest on the computer" });
+        method.setTooltips ({ "The molecule's vibrations, worked out in advance", "Atoms as weights, bonds as springs", "Bonds as tubes tuned to the note: harmonic, with the molecule shimmering round it" });
         excitation.setTooltips ({ "One hit", "A short burst of noise", "Keeps sounding while the key is held" });
         struct Knob { const char *id, *name, *tip; juce::Colour colour; };
         const Knob all[] { { "hardness", "Hardness", "Soft and dull to hard and bright", look::excite }, { "fold", "Fold", "Loosens the links that hold a protein or DNA in shape", look::molecule }, { "decay", "Decay", "How long the lowest vibration rings", look::ringing },
