@@ -15,5 +15,5 @@ One instrument, three ways of sounding the same molecule (`Source/Engine.h`): re
 - Tests: `Tests/engine_test.cpp` (tuning, stability, level, CPU) and the `plugin_test` target.
 
 ## Credits
-Based on an original idea and prototypes by Harri Renney, who first turned molecular structures into playable physical models
-using mass-spring (finite difference) and waveguide methods. This version is a new implementation of that work.
+The original prototypes were made by Harri Renney, using mass-spring (finite difference) and waveguide methods to turn
+molecular structures into playable physical models. This version is a new implementation that builds on that work.
