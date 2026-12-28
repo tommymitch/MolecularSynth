@@ -9,7 +9,7 @@ One instrument, three ways of sounding the same molecule (`Source/Engine.h`): re
 
 - **Real atoms** uses atomic masses and AMBER ff99SB bond strengths; off, every atom and bond is alike and only shape matters.
   The all-carbon molecules sound the same either way. DNA's hydrogen bond strength is a rough estimate.
-- From the Protein Data Bank: DNA 1BNA, lysozyme 1GWD, insulin 4INS (chains A and B), collagen 1CAG (a collagen-like peptide), green fluorescent protein 1EMA. The dendrimer's 3D positions are only a layout.
+- From the Protein Data Bank: DNA 1BNA, lysozyme 1GWD, insulin 4INS (chains A and B), collagen 1CAG (a collagen-like peptide), green fluorescent protein 1EMA. Olanzapine is from PubChem. The dendrimer's 3D positions are only a layout.
 - **Load...** (or drop a file on the window) opens a PDB file from the [Protein Data Bank](https://www.rcsb.org) or elsewhere. Up to 700 atoms are used as they are;
   bigger molecules are simplified, first by dropping hydrogen, then to the backbone, then to one point per residue. Only the largest connected piece is played.
   The molecule is saved inside the project, so the file is not needed again.
@@ -17,7 +17,7 @@ One instrument, three ways of sounding the same molecule (`Source/Engine.h`): re
 - Notes that would need more than about 60% of a CPU core play an octave down (highest notes on lysozyme and DNA with the waveguide).
 - Picture (`Source/MoleculeView.h`, `Source/Vibration.h`): drag to turn, scroll to zoom. Pink and green are opposite directions of movement.
   It is driven by the resonances, slowed so the lowest is 0.7 Hz (those that would show above 12 Hz are left out) and faded in real time. "Move atoms" directions are illustrative.
-- `Tools/make_molecules.py <pdb folder> Resources` rebuilds the molecule data (needs numpy, scipy). `Tools/make_from_pdb.cpp` makes insulin, collagen and GFP from `Tools/pdb`.
+- `Tools/make_molecules.py <pdb folder> Resources` rebuilds the molecule data (needs numpy, scipy). `Tools/make_from_pdb.cpp` makes insulin, collagen, GFP and olanzapine from `Tools/pdb`.
 - Protein hydrogen bonds are found with the Kabsch-Sander energy test. The built-in lysozyme leaves them out; load 1GWD to hear it with them.
 - Tests: `Tests/engine_test.cpp` (tuning, stability, level, CPU), `Tests/loader_test.cpp` (PDB files) and the `plugin_test` target.
 

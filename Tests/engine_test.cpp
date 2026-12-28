@@ -1,4 +1,4 @@
-// Usage: engine_test <Resources folder> <molecule 0-11> <0 shape only, 1 real atoms>. Checks tuning, stability, level and CPU for every method x molecule.
+// Usage: engine_test <Resources folder> <molecule 0-12> <0 shape only, 1 real atoms>. Checks tuning, stability, level and CPU for every method x molecule.
 #include "../Source/Vibration.h"
 #include <chrono>
 #include <cstdio>
@@ -17,9 +17,9 @@ static double tune (const std::vector<float>& x, double f0, double sr)
 }
 int main (int, char** v)
 {
-    const char* names[] { "graphene", "buckyball", "nanotube", "helicene", "chain", "lysozyme", "dendrimer", "diamond", "dna", "insulin", "collagen", "gfp" }; const char* ms[] { "modal", "springs", "waveguide" };
-    std::vector<Molecule> M (12);
-    for (int k = 0; k < 12; ++k) { std::ifstream f (std::string (v[1]) + "/" + names[k] + ".mol", std::ios::binary); std::vector<char> d ((std::istreambuf_iterator<char> (f)), {}); M[(size_t) k].load (d.data(), std::atoi (v[3]) != 0); }
+    const char* names[] { "graphene", "buckyball", "nanotube", "helicene", "chain", "lysozyme", "dendrimer", "diamond", "dna", "insulin", "collagen", "gfp", "olanzapine" }; const char* ms[] { "modal", "springs", "waveguide" };
+    std::vector<Molecule> M (13);
+    for (int k = 0; k < 13; ++k) { std::ifstream f (std::string (v[1]) + "/" + names[k] + ".mol", std::ios::binary); std::vector<char> d ((std::istreambuf_iterator<char> (f)), {}); M[(size_t) k].load (d.data(), std::atoi (v[3]) != 0); }
     const double sr = 48000; auto S = std::make_unique<Synth>(); int bad = 0;
     const int k = std::atoi (v[2]); for (int m = 0; m < 3; ++m)
     {

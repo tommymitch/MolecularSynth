@@ -17,10 +17,11 @@ static const std::vector<Entry> library {
     { "Loaded file", nullptr, "" },
     { "Insulin", BinaryData::insulin_mol, "a small hormone, every atom" },
     { "Collagen", BinaryData::collagen_mol, "three strands wound into a rope" },
-    { "Green fluorescent protein", BinaryData::gfp_mol, "a barrel from a glowing jellyfish" } };
+    { "Green fluorescent protein", BinaryData::gfp_mol, "a barrel from a glowing jellyfish" },
+    { "Olanzapine", BinaryData::olanzapine_mol, "an antipsychotic medicine, every atom" } };
 static const int loadedIndex = 9;
 static const std::vector<std::pair<const char*, std::vector<int>>> menu {
-    { "Carbon", { 0, 2, 1, 7, 3 } }, { "Chains and branches", { 4, 6 } }, { "Proteins", { 10, 11, 5, 12 } }, { "DNA", { 8 } }, { "Your own", { 9 } } };
+    { "Carbon", { 0, 2, 1, 7, 3 } }, { "Chains and branches", { 4, 6 } }, { "Medicines", { 13 } }, { "Proteins", { 10, 11, 5, 12 } }, { "DNA", { 8 } }, { "Your own", { 9 } } };
 static juce::StringArray moleculeNames() { juce::StringArray n; for (auto& e : library) n.add (e.name); return n; }
 
 // Every molecule as a pure shape (all atoms and bonds alike), and again with real masses and bond strengths.

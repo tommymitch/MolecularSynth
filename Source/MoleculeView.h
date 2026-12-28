@@ -113,6 +113,7 @@ public:
         return front >= 0 ? front : close;
     }
     juce::Point<float> positionOf (int atom) { project(); return pts[(size_t) atom].pos; }
+    int atomCount() { project(); return (int) pts.size(); }
     float radiusOf (int atom) { project(); return pts[(size_t) atom].radius; }
     void setMoving (bool b) { move.setToggleState (b, juce::sendNotificationSync); }
 
