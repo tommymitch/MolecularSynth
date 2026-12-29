@@ -6,7 +6,7 @@
 
 namespace mol
 {
-struct Strike { uint64_t molecule = 0; /* Molecule::id */ int atom = 0; double f0 = 261.6, seconds = 0; float velocity = 1; Settings settings; int note = 0; bool ends = false; /* true: a bowed note has finished */ };
+struct Strike { uint64_t molecule = 0; /* Molecule::id */ int atom = 0; double f0 = 261.6, seconds = 0; float velocity = 1; Settings settings; int note = 0; bool ends = false; /* true: a bowed or blown note has finished */ };
 
 class Vibration
 {
@@ -18,9 +18,9 @@ public:
     {
         if (s.ends) { for (auto& x : notes) if (x.note == s.note && x.end > s.seconds) x.end = s.seconds; return; }
         if (notes.size() >= (size_t) Synth::numVoices) notes.erase (notes.begin());
-        Note x; x.start = s.seconds; x.note = s.note; x.bow = s.settings.excitation == Bow; x.end = x.bow ? 1e18 : s.seconds; strikeShares (m, s.atom, s.settings.width, share); strikeModes (m, share, drive);
+        Note x; x.start = s.seconds; x.note = s.note; x.bow = lasts (s.settings.excitation); x.end = x.bow ? 1e18 : s.seconds; strikeShares (m, s.atom, s.settings.width, share); strikeModes (m, share, drive);
         // How sharp the bump is: the harder the strike, the narrower. Vibrations much faster than this take no part.
-        if (x.bow) x.ripple = finest (m, s.atom);
+        if (x.bow) x.ripple = finest (m, s.atom, s.settings.excitation == Blow ? ripple / 2 : ripple); // a breath makes broader ripples than a bow
         const double sharp = x.bow ? sharpness * x.ripple : s.settings.excitation == Noise ? 11 : 5 + 6 * s.settings.hardness, fade = 6.91 / fadeSeconds (s.settings.decay); double sum = 0;
         // First the molecule moving as one, which has no pitch and so no part in the sound. Without it, atoms the wave has yet to reach would not be still.
         x.amp.push_back (1 / m.massTotal); x.speed.push_back (1e-4); x.fade.push_back (fade); sum = 1 / m.massTotal * (double) m.n / m.massTotal;
@@ -81,12 +81,12 @@ private:
     static constexpr double sharpness = 1.2;   // finest detail in the bow's push, compared with its ripples
     static constexpr double loss = 0.3;        // per second, at a middling decay of about 1.5 s: ripples keep most of their strength all the way across, but not for ever, or they would pile up into a standing wave
     // Uneven molecules trap fine ripples near where they start, so this looks for the finest of which enough still gets to the far end. Uses drive.
-    double finest (const Molecule& m, int atom)
+    double finest (const Molecule& m, int atom, double upTo)
     {
         const auto n = (size_t) m.n, mm = (size_t) m.m; std::vector<char> seen (n, 0); std::vector<int> order { atom }; seen[(size_t) atom] = 1; // nearest first, along the bonds
         for (size_t q = 0; q < order.size(); ++q) for (int e = m.first[(size_t) order[q]]; e < m.first[(size_t) order[q] + 1]; ++e) if (const int j = m.dst[(size_t) e]; ! seen[(size_t) j]) { seen[(size_t) j] = 1; order.push_back (j); }
         const size_t some = std::max<size_t> (1, n * 15 / 100), step = 1 + some / 40; std::vector<float> re (mm), im (mm); double best = 3, most = -1;
-        for (double r = std::min (ripple, 0.6 * std::sqrt (m.lamMax / m.lam[0])); r >= 4; r -= 0.5)
+        for (double r = std::min (upTo, 0.6 * std::sqrt (m.lamMax / m.lam[0])); r >= 4; r -= 0.5)
         {
             const double unit = 2 * pi * lowestHz, w = r * unit; size_t used = 0; for (; used < mm; ++used)
             {

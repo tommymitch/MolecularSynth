@@ -20,7 +20,7 @@ One instrument, three ways of sounding the same molecule (`Source/Engine.h`): re
 - **Voices:** picking a molecule loads strike and listening points, hardness, decay and damping worked out from its structure (`Source/Voicing.h`). Which way these go follows from
   the structure; how far is a matter of taste. You hear how fast the listening atoms move, which brings out the overtones. With Resonators, vibrations that stretch weak links also fade sooner.
 - **Size tuning** plays big molecules lower and small ones higher, in whole octaves.
-- **Excitation:** a strike, a noise burst, or a bow that sounds while the key or sustain pedal is held. The bow is a steady train of slips at the note's pitch, not a friction simulation.
+- **Excitation:** a strike, a noise burst, or a bow or breath that sounds while the key or sustain pedal is held. **Blow** is rushing air mixed with soft puffs at the note's pitch, both wavering a little; it is not a simulation of a mouthpiece. The bow is a steady train of slips at the note's pitch, not a friction simulation.
 - **Width** spreads the strike over the atoms around the struck one, by distance through space. A broad mallet wakes the slow, whole-molecule vibrations and leaves the fine ones quiet. The glow in the picture shows how far it reaches.
 - **Harmonic** pulls each overtone towards the nearest true harmonic of the note. In between, neighbours beat against each other. Mass-spring notes are then played by the equivalent bank of resonators, as real springs keep the overtones they have.
   With Waveguide, which is harmonic already, it narrows the shimmer round each harmonic.

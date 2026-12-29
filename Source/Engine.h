@@ -9,13 +9,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace mol
 {
 constexpr double pi = 3.14159265358979323846;
 enum Method { Modal, MassSpring, Waveguide };
-enum Excitation { Hit, Noise, Bow };
+enum Excitation { Hit, Noise, Bow, Blow };
+inline bool lasts (int excitation) { return excitation == Bow || excitation == Blow; } // sounds for as long as the key is held
 
 struct Molecule
 {
@@ -158,16 +160,18 @@ public:
 
     void start (const Molecule& molecule, const Settings& s, double f0, float velocity, double sampleRate, bool useBank, uint32_t randomSeed = 1)
     {
-        mol = &molecule; method = s.method; bank = useBank || method != MassSpring || s.pull > 0; sr = sampleRate; age = 0; last = lastR = 0; quiet = 0; excitation = s.excitation; held = excitation == Bow; releasedAt = 1e9; period = 1 / f0; seed = randomSeed * 2654435761u | 1u; noiseOld = noiseNew = noiseLow = 0;
+        mol = &molecule; method = s.method; bank = useBank || method != MassSpring || s.pull > 0; sr = sampleRate; age = 0; last = lastR = 0; quiet = 0; excitation = s.excitation; held = lasts (excitation); releasedAt = 1e9; period = 1 / f0; seed = randomSeed * 2654435761u | 1u; noiseOld = noiseNew = noiseLow = 0;
         i = mol->atomAt (s.strike); o = mol->atomAt (s.listen); o2 = s.listenRight < 0 ? o : mol->atomAt (s.listenRight);
         s0 = fadeRate (s, 1); hf = s.damping * s.damping; pull = s.pull; drift = s.drift;
         strikeShares (molecule, i, s.width, share_); strikeModes (molecule, share_, drive); wide = strikeReach (s.width) >= 0.001f;
         character = s.character; slope = 1 / (2 * std::sin (pi * f0 / sr)); before = beforeR = 0;
         // Strike: a raised-cosine force pulse. Harder = shorter.
         pulseSeconds = strikeSeconds (s.hardness, f0);
+        // Blow: soft puffs at the note's pitch, which hold it in tune as in a flute, with rushing air on top. Harder is brighter. Both waver together.
+        if (excitation == Blow) { pulseSeconds = (0.85 - 0.45 * s.hardness) / f0; gust = 1; gustSlow = 0; gustCoeff = 1 - std::exp (-2 * pi * 5 / sr); }
         noiseCoeff = 1 - std::exp (-2 * pi * std::min (0.45 * sr, 400 * std::pow (45.0, (double) s.hardness)) / sr); // hardness: 400 Hz to 18 kHz
         swell = std::min (2.5, 1 / (1 - std::exp (-s0 * swellSeconds))); // push harder at first, so slow-ringing molecules still speak promptly, but not so hard that the high overtones screech
-        listVibrations (f0); level = velocity * normalise (f0, g); levelR = o2 == o ? level : velocity * normalise (f0, h);
+        listVibrations (f0); breath = 0; if (excitation == Blow) { const double puffs = puffPower (f0, g).first, air = airPower (g); breath = std::sqrt (0.9 * puffs / (air + 1e-30)); airSwell = std::min (2.0, 1 / std::sqrt (1 - std::exp (-2 * s0 * swellSeconds))); } level = velocity * normalise (f0, g); levelR = o2 == o ? level : velocity * normalise (f0, h);
         startMoving();
         if (bank) startResonators(); else startSprings (f0);
     }
@@ -177,7 +181,7 @@ public:
         float peak = 0;
         for (int k = 0; k < num; ++k)
         {
-            if (excitation == Noise) nextNoise();
+            if (excitation == Noise || excitation == Blow) nextNoise();
             if (moving) move();
             float y = bank ? tickResonators() : tickSprings();
             const float yr = other; last = shape (y, before) * level; lastR = same ? last : shape (yr, beforeR) * levelR;
@@ -220,13 +224,15 @@ public:
     {
         if (excitation == Hit) return pulse (t);
         if (excitation == Noise) return noiseOld + part * (noiseNew - noiseOld);
-        const double fadeOut = t < releasedAt ? 1.0 : 1 - (t - releasedAt) / 0.02; if (fadeOut <= 0) return 0;
-        const double fadeIn = std::min (1.0, t / 0.01), extra = t < swellSeconds ? swell : 1 + (swell - 1) * std::max (0.0, 1 - (t - swellSeconds) / 0.01);
-        return (pulse (std::fmod (t, period)) - 0.5 * pulseSeconds / period) * fadeIn * fadeOut * extra; // no steady push, only the changing part
+        const bool air = excitation == Blow; const double fadeOut = t < releasedAt ? 1.0 : 1 - (t - releasedAt) / (air ? 0.05 : 0.02); if (fadeOut <= 0) return 0;
+        const double fadeIn = std::min (1.0, t / (air ? 0.05 : 0.01)), early = t < swellSeconds ? 1 : std::max (0.0, 1 - (t - swellSeconds) / 0.01), extra = 1 + (swell - 1) * early, puff = pulse (std::fmod (t, period)) - 0.5 * pulseSeconds / period;
+        if (air) return (puff * extra + breath * (1 + (airSwell - 1) * early) * (noiseOld + part * (noiseNew - noiseOld))) * gust * fadeIn * fadeOut;
+        return puff * fadeIn * fadeOut * extra; // no steady push, only the changing part
     }
     void nextNoise()
     {
-        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; const double t = age / sr, white = t < burstSeconds * 8 ? (seed / 2147483648.0 - 1) * std::exp (-t / burstSeconds) : 0;
+        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; const double t = age / sr, even = seed / 2147483648.0 - 1, white = excitation == Blow ? even : t < burstSeconds * 8 ? even * std::exp (-t / burstSeconds) : 0;
+        if (excitation == Blow) { gustSlow += gustCoeff * (even - gustSlow); gust = std::clamp (1 + 0.25 * gustSlow / std::sqrt (gustCoeff / 6), 0.4, 1.6); } // wavers a few times a second, by about a quarter
         noiseLow += noiseCoeff * (white - noiseLow); noiseOld = noiseNew; noiseNew = noiseLow;
     }
 
@@ -268,19 +274,28 @@ public:
             }
         }
     }
+    // How strongly a bow's slips or a breath's puffs come through, and the least it should count as.
+    std::pair<double, double> puffPower (double f0, const std::vector<float>& size) const
+    {
+        const double w1 = 2 * pi * f0 / sr, top = 0.9 * pi; double sum = 0, floor = 0;
+        std::array<double, 25> re {}, im {}, at {}, loss {}; int harmonics = 0; for (int j = 1; j <= 24 && j * w1 < top; ++j) { harmonics = j; at[(size_t) j] = 4 * std::pow (std::sin (j * w1 / 2), 2); loss[(size_t) j] = 2 * std::sin (j * w1) / sr; }
+        for (size_t q = 0; q < (size_t) count; ++q)
+        {
+            const double own = 4 * std::pow (std::sin (c[q] / 2), 2); for (size_t j = 1; j <= (size_t) harmonics; ++j) { const double x = own - at[j], y = loss[j] * d[q], z = x * x + y * y + 1e-30; re[j] += size[q] * x / z; im[j] -= size[q] * y / z; }
+        }
+        for (int j = 1; j <= harmonics; ++j) { const auto q = (size_t) j; const double F = pulseSeconds * f0 * strikeSpectrum (j * f0 * pulseSeconds); sum += F * F * (re[q] * re[q] + im[q] * im[q]) * std::pow (shapeGain (j * w1), 2); if (j == 1) floor = std::pow (F / (loss[1] * s0 + 1e-30) / mol->massTotal, 2); }
+        return { sum, floor };
+    }
+    double airSize (size_t q) const { const double c1 = 1 - noiseCoeff; return noiseCoeff * std::sqrt (sr / 6 / d[q] / (1 + c1 * c1 - 2 * c1 * std::cos (c[q]))) * shapeGain (c[q]) / std::sin (c[q]); } // a steady rush of air through one vibration
+    double airPower (const std::vector<float>& size) const
+    {
+        double sum = 0; for (size_t q = 0; q < (size_t) count; ++q) { double strength = size[q]; const size_t first = q; while (method != Waveguide && q + 1 < (size_t) count && c[q + 1] - c[q] < 1e-4f * c[q]) strength += size[++q]; sum += std::pow (strength * airSize (first), 2); } return sum;
+    }
     // Estimated loudness, so every molecule / method / note comes out at a similar level.
     float normalise (double f0, const std::vector<float>& size) const
     {
-        const double w1 = 2 * pi * f0 / sr, top = 0.9 * pi; double sum = 0, floor = 0;
-        if (excitation == Bow)
-        {
-            std::array<double, 25> re {}, im {}, at {}, loss {}; int harmonics = 0; for (int j = 1; j <= 24 && j * w1 < top; ++j) { harmonics = j; at[(size_t) j] = 4 * std::pow (std::sin (j * w1 / 2), 2); loss[(size_t) j] = 2 * std::sin (j * w1) / sr; }
-            for (size_t q = 0; q < (size_t) count; ++q)
-            {
-                const double own = 4 * std::pow (std::sin (c[q] / 2), 2); for (size_t j = 1; j <= (size_t) harmonics; ++j) { const double x = own - at[j], y = loss[j] * d[q], z = x * x + y * y + 1e-30; re[j] += size[q] * x / z; im[j] -= size[q] * y / z; }
-            }
-            for (int j = 1; j <= harmonics; ++j) { const auto q = (size_t) j; const double F = pulseSeconds * f0 * strikeSpectrum (j * f0 * pulseSeconds); sum += F * F * (re[q] * re[q] + im[q] * im[q]) * std::pow (shapeGain (j * w1), 2); if (j == 1) floor = std::pow (F / (loss[1] * s0 + 1e-30) / mol->massTotal, 2); }
-        }
+        double sum = 0, floor = 0;
+        if (lasts (excitation)) { const auto p = puffPower (f0, size); sum = p.first; floor = p.second; if (excitation == Blow) sum = 3 * (sum + breath * breath * airPower (size)); /* air peaks well above its average, so this keeps it level with the bow */ }
         else for (size_t q = 0; q < (size_t) count; ++q)
         {
             double strength = size[q]; while (method != Waveguide && q + 1 < (size_t) count && c[q + 1] - c[q] < 1e-4f * c[q]) strength += size[++q]; // symmetrical molecules have vibrations at the same pitch, which add up or cancel
@@ -301,7 +316,7 @@ public:
         for (size_t q = 0; q < (size_t) count; ++q) // roughly how loud each vibration comes out, to keep the level even along the way
         {
             const double w = c[q]; double x;
-            if (excitation == Bow) { const double j = std::max (1.0, std::round (w / w1)); const auto z = bowed (w, std::min (3.0, j * w1), d[q] / sr); x = strikeSpectrum (j * pulseSeconds / period) * std::hypot (z[0], z[1]); }
+            if (lasts (excitation)) { const double j = std::max (1.0, std::round (w / w1)); const auto z = bowed (w, std::min (3.0, j * w1), d[q] / sr); x = pulseSeconds / period * strikeSpectrum (j * pulseSeconds / period) * std::hypot (z[0], z[1]); if (excitation == Blow) x = std::hypot (x, breath * airSize (q) / shapeGain (w)); }
             else { const double c1 = 1 - noiseCoeff; x = (excitation == Noise ? 1 / std::sqrt ((1 / burstSeconds + d[q]) * (1 + c1 * c1 - 2 * c1 * std::cos (w))) : strikeSpectrum (w * sr / (2 * pi) * pulseSeconds)) / std::sin (w); }
             loud[q] = (float) std::pow (x * shapeGain (w), 2);
         }
@@ -399,7 +414,7 @@ public:
     std::vector<float> a, b, c, d, g, h, g2, h2; std::vector<int> order;
     double sr = 48000, s0 = 1, hf = 0, pulseSeconds = 0.001;
     float level = 0, kL = 0, kLp = 0, kD = 0, other = 0, levelR = 0, character = 0, before = 0, beforeR = 0;
-    double slope = 1, period = 1, releasedAt = 0, swell = 1, noiseOld = 0, noiseNew = 0, noiseLow = 0, noiseCoeff = 1;
+    double slope = 1, period = 1, releasedAt = 0, swell = 1, noiseOld = 0, noiseNew = 0, noiseLow = 0, noiseCoeff = 1, breath = 0, airSwell = 1, gust = 1, gustSlow = 0, gustCoeff = 0;
     uint32_t seed = 1; bool held = false; int excitation = Hit, o2 = 0;
     int method = 0, i = 0, o = 0, count = 0, os = 1; bool bank = true;
     long sub = 0, quiet = 0;
@@ -431,7 +446,7 @@ public:
             declick += oldest->last; declickR += oldest->lastR; end (*oldest); oldest->stop(); // fade out what the stolen voice was doing
         }
     }
-    // Only bowed notes last as long as the key (or pedal) is down; the others are left to ring.
+    // Only bowed and blown notes last as long as the key (or pedal) is down; the others are left to ring.
     void noteOff (int note) { for (auto& v : voices) if (v.active() && v.note == note) { if (pedal) v.note = waiting + note; else end (v); } }
     void setPedal (bool down) { pedal = down; if (! down) for (auto& v : voices) if (v.active() && v.note >= waiting) end (v); }
     void releaseAll() { pedal = false; for (auto& v : voices) end (v); }
@@ -444,7 +459,7 @@ public:
         for (int k = 0; k < num; ++k) { out[k] += declick; declick *= 0.99f; if (right != nullptr) right[k] += declickR; declickR *= 0.99f; }
     }
     void reset() { for (auto& v : voices) { end (v); v.stop(); } declick = declickR = 0; }
-    std::array<int, 32> ended {}; int numEnded = 0; // bowed notes that have just finished, for the picture; whoever reads them sets numEnded to 0
+    std::array<int, 32> ended {}; int numEnded = 0; // bowed and blown notes that have just finished, for the picture; whoever reads them sets numEnded to 0
     std::array<Voice, numVoices> voices;
 private:
     void end (Voice& v) { if (v.isHeld() && numEnded < (int) ended.size()) ended[(size_t) numEnded++] = v.note % waiting; v.release(); }

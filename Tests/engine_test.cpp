@@ -56,13 +56,13 @@ int main (int, char** v)
         const double sp = match (0, 1), wg = match (0, 2); printf ("agreement with resonators: springs %.3f, waveguide %.3f\n", sp, wg); bad += sp < .95 || wg > .9;
     }
     // The stand-in bank must match a direct simulation: ordinary strikes, dull and bright, over the first 150 ms
-    for (int m : { 1 }) for (int note : { 40, 60 }) for (int ex : { Hit, Bow }) for (float ch : { 0.f, 1.f })
+    for (int m : { 1 }) for (int note : { 40, 60 }) for (int ex : { Hit, Bow, Blow }) for (float ch : { 0.f, 1.f })
     {
         const auto& a = M[(size_t) k]; std::array<std::vector<float>, 2> x; std::array<double, 2> f {}; for (size_t way = 0; way < 2; ++way) { Settings s; s.method = m; s.excitation = ex; s.character = ch; s.hardness = .6f; s.allowBank = false; x[way].resize (7200); S->prepare (sr);
             if (way == 0) f[0] = S->noteOn (a, s, note, 1); else { auto& v = S->voices[0]; f[1] = 440 * std::pow (2, (note - 69) / 12.0); v.start (a, s, f[1], 1, sr, true); } S->render (x[way].data(), 7200); }
         if (std::abs (f[0] - f[1]) > .01) continue; // the direct one had to drop an octave
         double ab = 0, aa = 0, bb = 0; for (size_t q = 0; q < 7200; ++q) { ab += x[0][q] * x[1][q]; aa += x[0][q] * x[0][q]; bb += x[1][q] * x[1][q]; } const double like = ab / std::sqrt (aa * bb), loud = 10 * std::log10 (bb / aa);
-        const bool ok = like > (m == 1 ? .97 : .9) && std::abs (loud) < 1; if (! ok) printf ("   STAND-IN %s note %d %s character %.0f: match %.3f, level %+.1f dB\n", ms[m], note, ex == Hit ? "strike" : "bow", ch, like, loud); bad += ! ok;
+        const bool ok = like > (ex == Blow ? .93 /* the hiss differs a little at the very top */ : .97) && std::abs (loud) < 1; if (! ok) printf ("   STAND-IN %s note %d %s character %.0f: match %.3f, level %+.1f dB\n", ms[m], note, ex == Hit ? "strike" : ex == Bow ? "bow" : "blow", ch, like, loud); bad += ! ok;
     }
     { // the waveguide is harmonic: energy sits at whole multiples of the note, whatever the molecule
         Settings s; s.method = Waveguide; s.character = 1; s.decay = 3; s.hardness = .8f; S->prepare (sr); const double f0 = S->noteOn (M[(size_t) k], s, 60, 1); std::vector<float> x (48000); S->render (x.data(), 48000); double near = 0, all = 0;
@@ -118,13 +118,13 @@ int main (int, char** v)
     }
     // Excitations: level, tuning, held notes stay up and end after release. Then stereo. Then folding.
     const auto& base = M[(size_t) k]; auto top = [] (const std::vector<float>& x, size_t from, size_t to) { double p = 0; for (size_t q = from; q < to; ++q) p = std::isfinite (x[q]) ? std::max (p, (double) std::abs (x[q])) : 1e9; return p; };
-    for (int m = 0; m < 3; ++m) for (int ex : { Noise, Bow }) for (float dec : { .3f, 4.f })
+    for (int m = 0; m < 3; ++m) for (int ex : { Noise, Bow, Blow }) for (float dec : { .3f, 4.f })
     {
         Settings s; s.method = m; s.excitation = ex; s.decay = dec; s.listenRight = .4f; S->prepare (sr); std::vector<float> l (48000), r (48000); const double f0 = S->noteOn (base, s, 60, 1);
         S->render (l.data(), r.data(), 36000); S->noteOff (60); S->render (l.data() + 36000, r.data() + 36000, 12000);
         const double early = top (l, 0, 12000), held = top (l, 24000, 36000), right = top (r, 0, 36000), end = top (l, 47000, 48000); bool ok = early > .02 && early < 2 && right > .02 && right < 2;
-        if (ex == Bow) { std::vector<float> part (l.begin() + 14400, l.begin() + 36000); const double t = tune (part, f0, sr); ok &= held > .03 && held < 1 && std::abs (t) <= 5 && (dec > 1 || end < held * .1); }
-        printf ("%-9s %-5s decay %.1f: early %.2f held %.2f right %.2f after release %.3f%s\n", ms[m], ex == Noise ? "noise" : "bow", dec, early, held, right, end, ok ? "" : "  BAD"); bad += ! ok;
+        if (lasts (ex)) { std::vector<float> part (l.begin() + 14400, l.begin() + 36000); if (ex == Blow) { part.resize (192000); S->prepare (sr); S->noteOn (base, s, 60, 1); S->render (part.data(), 192000); } /* breath wavers from moment to moment, so listen for longer */ const double t = tune (part, f0, sr); ok &= held > .03 && held < 1 && std::abs (t) <= 5 && (dec > 1 || end < held * .1); }
+        printf ("%-9s %-5s decay %.1f: early %.2f held %.2f right %.2f after release %.3f%s\n", ms[m], ex == Noise ? "noise" : ex == Bow ? "bow" : "blow", dec, early, held, right, end, ok ? "" : "  BAD"); bad += ! ok;
     }
     { // the waveguide picks its vibrations to suit both sides, so there the check is that swapping the listening points swaps the channels
         Settings a; a.method = Waveguide; a.listen = .9f; a.listenRight = .3f; Settings b = a; std::swap (b.listen, b.listenRight); std::vector<float> l (9600), r (9600), x (9600), y (9600);
@@ -140,7 +140,7 @@ int main (int, char** v)
     { // the molecule's own voice, with full character: level, tuning, both sides, every method and excitation
         const auto t0 = std::chrono::steady_clock::now(); const auto w = voicing (base); const double took = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
         printf ("voice %-14s strike %.2f listen %.2f/%.2f hardness %.2f decay %.2f damping %.2f octaves %+d (%.0f ms)\n", names[k], w.strike, w.listen, w.listenRight, w.hardness, w.decay, w.damping, w.octaves, took * 1000); bad += took > .15;
-        for (int m = 0; m < 3; ++m) for (int ex : { Hit, Noise, Bow }) for (int note : { 36, 60, 84 })
+        for (int m = 0; m < 3; ++m) for (int ex : { Hit, Noise, Bow, Blow }) for (int note : { 36, 60, 84 })
         {
             Settings s; s.method = m; s.excitation = ex; s.character = 1; s.strike = w.strike; s.listen = w.listen; s.listenRight = w.listenRight; s.hardness = w.hardness; s.decay = w.decay; s.damping = w.damping;
             S->prepare (sr); std::vector<float> l (36000), r (36000); const double f0 = S->noteOn (base, s, note, 1); S->render (l.data(), r.data(), 36000); const double a = top (l, 0, 36000), b = top (r, 0, 36000);
@@ -150,7 +150,7 @@ int main (int, char** v)
         Settings s; s.character = 1; s.octaves = -1; S->prepare (sr); const double lower = S->noteOn (base, s, 60, 1); bad += std::abs (lower - 130.8128) > .01;
     }
     // Strike width, harmonic pull and drift: level and tuning at every setting, alone and together
-    for (int m = 0; m < 3; ++m) for (int ex : { Hit, Noise, Bow }) for (int what = 0; what < 7; ++what)
+    for (int m = 0; m < 3; ++m) for (int ex : { Hit, Noise, Bow, Blow }) for (int what = 0; what < 7; ++what)
     {
         const float table[7][3] { { .3f, 0, 0 }, { 1, 0, 0 }, { 0, .5f, 0 }, { 0, 1, 0 }, { 0, 0, .3f }, { 0, 0, 1 }, { .5f, .7f, .7f } }; const auto w = voicing (base); Settings s; s.method = m; s.excitation = ex; s.character = 1; s.strike = w.strike; s.listen = w.listen; s.listenRight = w.listenRight; s.hardness = w.hardness; s.decay = 2; s.damping = w.damping; s.width = table[what][0]; s.pull = table[what][1]; s.drift = table[what][2];
         S->prepare (sr); std::vector<float> l (48000), r (48000); const double f0 = S->noteOn (base, s, 60, 1); const auto t0 = std::chrono::steady_clock::now(); S->render (l.data(), r.data(), 48000); const double cpu = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * 100, a = top (l, 0, 48000), b = top (r, 0, 48000), t = tune (l, f0, sr);

@@ -2,7 +2,7 @@
 #include "MoleculeView.h"
 #include "Voicing.h"
 
-static const juce::StringArray methodNames { "Resonators", "Mass-spring", "Waveguide" }, excitationNames { "Strike", "Noise", "Bow" };
+static const juce::StringArray methodNames { "Resonators", "Mass-spring", "Waveguide" }, excitationNames { "Strike", "Noise", "Bow", "Blow" };
 // Saved projects store a molecule's position in this list, so only ever add to the end. The menu has its own order, below.
 struct Entry { const char* name; const char* data; const char* about; };
 static const std::vector<Entry> library {
@@ -279,7 +279,7 @@ public:
         realLink = std::make_unique<Button> (p.state, "realAtoms", real); stereoLink = std::make_unique<Button> (p.state, "stereo", stereo); sizeLink = std::make_unique<Button> (p.state, "sizeTuning", sizes); sizes.setColour (juce::ToggleButton::tickColourId, look::molecule); sizes.setTooltip ("Big molecules play lower and small ones higher, in whole octaves."); real.setColour (juce::ToggleButton::tickColourId, look::molecule); stereo.setColour (juce::ToggleButton::tickColourId, look::listen);
         real.setTooltip ("On: real atomic weights and bond strengths. Off: only the shape counts."); stereo.setTooltip ("Listen at two atoms, L and R. Drag their rings to move them.");
         method.setTooltips ({ "The molecule's vibrations, worked out in advance", "Atoms as weights, bonds as springs", "Bonds as tubes tuned to the note: harmonic, with the molecule shimmering round it" });
-        excitation.setTooltips ({ "One hit", "A short burst of noise", "Keeps sounding while the key is held" });
+        excitation.setTooltips ({ "One hit", "A short burst of noise", "Keeps sounding while the key is held", "A breath of air, for as long as the key is held. Hardness takes it from soft to forced" });
         struct Knob { const char *id, *name, *tip; juce::Colour colour; };
         const Knob all[] { { "hardness", "Hardness", "Soft and dull to hard and bright", look::excite }, { "fold", "Fold", "Loosens the links that hold a protein or DNA in shape", look::molecule }, { "decay", "Decay", "How long the lowest vibration rings", look::ringing },
                            { "damping", "Damping", "How much sooner high overtones die away", look::ringing }, { "gain", "Volume", "", look::listen },
@@ -314,7 +314,7 @@ public:
         auto r = getLocalBounds(); keys.setBounds (r.removeFromBottom (72)); keys.setKeyWidth ((float) getWidth() / 43.f); panel = r.removeFromBottom (142);
         auto top = r.removeFromTop (70).reduced (16, 0).withTrimmedTop (12); method.setBounds (top.removeFromRight (310).withHeight (32)); top.removeFromRight (12); load.setBounds (top.removeFromRight (78).withHeight (32));
         next.setBounds (top.removeFromRight (30).withHeight (32)); back.setBounds (top.removeFromRight (30).withHeight (32)); top.removeFromRight (8); molecule.setBounds (top.removeFromTop (34)); caption.setBounds (top.removeFromTop (20)); view.setBounds (r);
-        auto p = panel.reduced (16, 12); const float share[] { 0.31f, 0.21f, 0.26f, 0.22f }; const int w = p.getWidth(); for (size_t k = 0; k < 4; ++k) { auto g = p.removeFromLeft (juce::roundToInt ((float) w * share[k])); if (k > 0) g.removeFromLeft (16); if (k < 3) g.removeFromRight (16); groups[k] = g; }
+        auto p = panel.reduced (16, 12); const float share[] { 0.33f, 0.2f, 0.25f, 0.22f }; const int w = p.getWidth(); for (size_t k = 0; k < 4; ++k) { auto g = p.removeFromLeft (juce::roundToInt ((float) w * share[k])); if (k > 0) g.removeFromLeft (16); if (k < 3) g.removeFromRight (16); groups[k] = g; }
         auto knob = [this] (size_t k, juce::Rectangle<int> a) { labels[k].setBounds (a.removeFromTop (20)); knobs[k].setBounds (a); }; auto g = groups;
         knob (5, g[0].removeFromRight (72)); knob (0, g[0].removeFromRight (72)); g[0].removeFromTop (44); excitation.setBounds (g[0].removeFromTop (32).withTrimmedRight (8));
         knob (1, g[1].removeFromRight (72)); g[1].removeFromTop (34); real.setBounds (g[1].removeFromTop (24)); g[1].removeFromTop (6); sizes.setBounds (g[1].removeFromTop (24));
