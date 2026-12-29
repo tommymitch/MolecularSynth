@@ -51,7 +51,7 @@ The original prototypes were made by Harri Renney, using mass-spring (finite dif
 molecular structures into playable physical models. This version is a new implementation that builds on that work.
 
 ## Funding
-Supported by UK Research and Innovation (UKRI), and by an APEX award, reference `APX\R1\180118`, from the British Academy, the Royal Academy of Engineering and the Royal Society, with generous support from the Leverhulme Trust.
+Supported by a UK Research and Innovation (UKRI) Future Leaders Fellowship, reference `MR/X036103/1`, and by an APEX award, reference `APX\R1\180118`, from the British Academy, the Royal Academy of Engineering and the Royal Society, with generous support from the Leverhulme Trust.
 
 <img src="docs/logos/ukri.png" alt="UK Research and Innovation" height="80">
 
