@@ -53,6 +53,9 @@ molecular structures into playable physical models. This version is a new implem
 ## Funding
 Supported by a UK Research and Innovation (UKRI) Future Leaders Fellowship, reference `MR/X036103/1`, and by an APEX award, reference `APX\R1\180118`, from the British Academy, the Royal Academy of Engineering and the Royal Society, with generous support from the Leverhulme Trust.
 
-<img src="docs/logos/ukri.png" alt="UK Research and Innovation" height="80">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/logos/ukri-white.svg"><img src="docs/logos/ukri-colour.svg" alt="UK Research and Innovation" height="60"></picture>
 
-<img src="docs/logos/british-academy.png" alt="The British Academy" height="80"> <img src="docs/logos/royal-academy-of-engineering.png" alt="Royal Academy of Engineering" height="80"> <img src="docs/logos/royal-society.png" alt="The Royal Society" height="80"> <img src="docs/logos/leverhulme-trust.png" alt="Leverhulme Trust" height="80">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/logos/british-academy-white.png"><img src="docs/logos/british-academy-black.png" alt="The British Academy" height="50"></picture>&nbsp;&nbsp;&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/logos/royal-academy-of-engineering-white.png"><img src="docs/logos/royal-academy-of-engineering-black.png" alt="Royal Academy of Engineering" height="50"></picture>&nbsp;&nbsp;&nbsp;&nbsp;
+<img src="docs/logos/royal-society.png" alt="The Royal Society" height="70">&nbsp;&nbsp;&nbsp;&nbsp;
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/logos/leverhulme-trust-white.png"><img src="docs/logos/leverhulme-trust-blue.png" alt="Leverhulme Trust" height="34"></picture>
