@@ -28,6 +28,7 @@ struct Molecule
     std::vector<char> link;                  // cross-links that the fold control loosens: hydrogen bonds and sulphur bridges
     std::vector<float> weakShare;            // for each mode, how much of its stretching is in weak links, 0..1
     float fold = 1;
+    std::vector<float> heavy;                // how far each atom has been swapped for a heavier isotope, 0..1; empty: not at all
     bool folds() const { return std::find (link.begin(), link.end(), 1) != link.end(); }
     std::vector<float> xyz, mass, k, lam, V; // k = bond strengths; V is [atom * m + mode]
     float lamMax = 0, massTotal = 0;
@@ -84,6 +85,7 @@ struct Settings
     int octaves = 0;                      // shifts the note, for tuning by size
     float width = 0;                      // 0: strike one atom .. 1: a broad mallet that pushes a whole region at once
     float pull = 0;                       // 0: the molecule's own overtones .. 1: each moved onto the nearest true harmonic
+    float temperature = 0;                // 0: still .. 1: every overtone wanders in pitch, and notes fade three times as fast
     float drift = 0;                      // 0: listen from fixed points .. 1: the listening points swap places and back four times a second
 };
 
@@ -139,7 +141,8 @@ struct PathFinder
     }
 };
 inline double driftPosition (float drift, double seconds) { return 0.5 - 0.5 * std::cos (2 * pi * 4 * drift * drift * seconds); } // how far along the path, 0..1
-inline double fadeRate (const Settings& s, double r2) { return 6.91 / std::max (0.02f, s.decay) * (1 + s.damping * s.damping * (r2 - 1)); } // r2 = (mode / lowest mode)^2
+inline double heatFade (double temperature) { return 1 + 2 * temperature; }
+inline double fadeRate (const Settings& s, double r2) { return heatFade (s.temperature) * 6.91 / std::max (0.02f, s.decay) * (1 + s.damping * s.damping * (r2 - 1)); } // r2 = (mode / lowest mode)^2
 
 class Voice
 {
@@ -148,6 +151,7 @@ public:
     {
         for (auto* v : { &a, &b, &c, &d, &g, &h }) v->assign ((size_t) maxResonators, 0);
         order.assign ((size_t) Molecule::maxAtoms, 0); g2.assign (order.size(), 0); h2.assign (order.size(), 0);
+        for (auto* v : { &still, &sway, &away }) v->assign ((size_t) maxResonators, 0); dice.assign ((size_t) maxResonators, 1);
         for (auto* v : { &gNext, &hNext, &driveL, &driveR, &loud }) v->assign ((size_t) maxResonators, 0);
         for (auto* v : { &share_, &drive }) v->reserve (order.size()); way.reserve (order.size()); which.assign ((size_t) maxResonators, 0);
     }
@@ -160,9 +164,9 @@ public:
 
     void start (const Molecule& molecule, const Settings& s, double f0, float velocity, double sampleRate, bool useBank, uint32_t randomSeed = 1)
     {
-        mol = &molecule; method = s.method; bank = useBank || method != MassSpring || s.pull > 0; sr = sampleRate; age = 0; last = lastR = 0; quiet = 0; excitation = s.excitation; held = lasts (excitation); releasedAt = 1e9; period = 1 / f0; seed = randomSeed * 2654435761u | 1u; noiseOld = noiseNew = noiseLow = 0;
+        mol = &molecule; method = s.method; bank = useBank || method != MassSpring || s.pull > 0 || s.temperature > 0; sr = sampleRate; age = 0; last = lastR = 0; quiet = 0; excitation = s.excitation; held = lasts (excitation); releasedAt = 1e9; period = 1 / f0; seed = randomSeed * 2654435761u | 1u; noiseOld = noiseNew = noiseLow = 0;
         i = mol->atomAt (s.strike); o = mol->atomAt (s.listen); o2 = s.listenRight < 0 ? o : mol->atomAt (s.listenRight);
-        s0 = fadeRate (s, 1); hf = s.damping * s.damping; pull = s.pull; drift = s.drift;
+        s0 = fadeRate (s, 1); hf = s.damping * s.damping; pull = s.pull; drift = s.drift; temperature = s.temperature;
         strikeShares (molecule, i, s.width, share_); strikeModes (molecule, share_, drive); wide = strikeReach (s.width) >= 0.001f;
         character = s.character; slope = 1 / (2 * std::sin (pi * f0 / sr)); before = beforeR = 0;
         // Strike: a raised-cosine force pulse. Harder = shorter.
@@ -183,6 +187,7 @@ public:
         {
             if (excitation == Noise || excitation == Blow) nextNoise();
             if (moving) move();
+            if (temperature > 0 && age % wanderSteps == 0) wander();
             float y = bank ? tickResonators() : tickSprings();
             const float yr = other; last = shape (y, before) * level; lastR = same ? last : shape (yr, beforeR) * levelR;
             out[k] += last; if (right != nullptr) right[k] += lastR; peak = std::max (peak, std::max (std::abs (last), std::abs (lastR))); ++age;
@@ -202,7 +207,7 @@ public:
     static Plan plan (const Molecule& m, const Settings& s, double f0, double sr)
     {
         const int method = s.method; const bool allowBank = s.allowBank;
-        const double bank = (method == Waveguide ? tubeResonators (sr) : m.m) * sr * (s.drift > 0 ? 0.7e-9 : 0.5e-9); if (method != MassSpring || s.pull > 0) return { true, bank }; // springs have the overtones they have, so pulling them needs resonators
+        const double bank = (method == Waveguide ? tubeResonators (sr) : m.m) * sr * ((s.drift > 0 ? 0.7e-9 : 0.5e-9) + (s.temperature > 0 ? 0.1e-9 : 0)); if (method != MassSpring || s.pull > 0 || s.temperature > 0) return { true, bank }; // springs have the overtones they have, so pulling or warming them needs resonators
         const double direct = m.e * sr * springSteps (m, f0, sr) * 0.7e-9; return allowBank && direct > noteBudget && bank < direct ? Plan { true, bank } : Plan { false, direct };
     }
     double share = 0;
@@ -342,9 +347,28 @@ public:
         if (! same) { r1 = path[back]; r2 = path[back - 1]; even[2] = listenAt (r1, driveR, startR, h); even[3] = listenAt (r2, driveR, startR, hNext); }
     }
 
+    //== Temperature == Every vibration's pitch takes its own slow random walk, about its proper place. Those at the note itself hardly stray, to hold the pitch.
+    static constexpr int wanderSteps = 64;
+    void startWandering()
+    {
+        const double w1 = 2 * pi / (period * sr); uint32_t x = seed; for (size_t q = 0; q < (size_t) count; ++q)
+        {
+            const double w = c[q], cents = temperature * (w < 1.06 * w1 ? 4 : 35); still[q] = (float) (2 * std::exp (-d[q] / sr) * std::cos (w)); sway[q] = (float) (2 * std::exp (-d[q] / sr) * std::sin (w) * w * (std::pow (2, cents / 1200) - 1)); away[q] = 0;
+            if (method == Waveguide || q == 0 || c[q] - c[q - 1] >= 1e-4f * c[q - 1]) x = x * 1664525u + 1013904223u; // those at the same pitch wander together, as symmetrical molecules have many that cancel out
+            dice[q] = x | 1u;
+        }
+    }
+    void wander()
+    {
+        const float back = (float) (2 * pi * 0.7 * wanderSteps / sr), step = std::sqrt (6 * back); // settles to a spread of about 1
+        float* __restrict to = c.data(); float* __restrict a_ = away.data(); uint32_t* __restrict r = dice.data(); const float *s = still.data(), *y = sway.data();
+        for (int q = 0; q < count; ++q) { r[q] = r[q] * 1664525u + 1013904223u; const float random = (float) (int32_t) r[q] * (1 / 2147483648.f); a_[q] = std::clamp (a_[q] * (1 - back) + step * random, -2.5f, 2.5f); to[q] = s[q] - y[q] * a_[q]; }
+    }
+
     //== Resonators ==
     void startResonators()
     {
+        if (temperature > 0) startWandering();
         for (size_t q = 0; q < (size_t) count; ++q) { const double w = c[q], rad = std::exp (-d[q] / sr); c[q] = (float) (2 * rad * std::cos (w)); d[q] = (float) (-rad * rad); a[q] = b[q] = 0; }
     }
     float tickResonators()
@@ -419,6 +443,7 @@ public:
     int method = 0, i = 0, o = 0, count = 0, os = 1; bool bank = true;
     long sub = 0, quiet = 0;
     std::vector<float> share_, drive, driveL, driveR, gNext, hNext, loud; std::vector<int> which; PathFinder way; // share_: each atom's part of the push
+    std::vector<float> still, sway, away; std::vector<uint32_t> dice; float temperature = 0; // for the wandering
     double pull = 0; float drift = 0, blend = 0, startL = 1, startR = 1, even[4] {}; int segment = -1, l1 = 0, l2 = 0, r1 = 0, r2 = 0; bool wide = false, moving = false, same = true;
 };
 

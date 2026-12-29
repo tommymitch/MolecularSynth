@@ -324,11 +324,23 @@ inline std::unique_ptr<Pair> build (const Structure& s)
     return out;
 }
 
-// The same molecule with its cross-links (hydrogen bonds and sulphur bridges) loosened. fold: 1 as found in nature, 0 undone.
-// Atoms keep their order, so strike and listening points stay put. Takes up to about a third of a second.
-inline std::unique_ptr<Molecule> refold (const Molecule& from, float fold)
+// Isotopes: a scattering of atoms swapped for heavier ones. Up to half way it is real chemistry: more and more atoms, up to about half,
+// become deuterium, carbon-13, nitrogen-15, oxygen-18 or sulphur-34. Beyond that they grow heavier than any real atom of their kind.
+inline void makeHeavy (Molecule& m, float amount)
 {
-    auto out = std::make_unique<Molecule> (from); auto& m = *out; const auto n = (size_t) m.n, mm = (size_t) m.m; m.fold = fold;
+    m.heavy.assign ((size_t) m.n, 0.f); uint32_t dice = 12345; const float spread = std::min (1.f, 2 * amount), beyond = std::max (0.f, 2 * amount - 1);
+    for (size_t j = 0; j < (size_t) m.n; ++j)
+    {
+        dice = dice * 1664525u + 1013904223u; const float turn = (float) (dice >> 8) / 16777216.f, swapped = std::clamp ((spread * 0.6f - turn) / 0.1f, 0.f, 1.f); // each atom has its own turn, always the same
+        const int e = m.element[j]; const float heavier = e == 1 ? 1.998f : e == 0 ? 1.083f : e == 2 ? 1.071f : e == 3 ? 1.125f : e == 4 ? 1.062f : 1.05f; m.heavy[j] = swapped; m.mass[j] *= 1 + swapped * (heavier - 1 + 2 * beyond);
+    }
+}
+
+// The same molecule with its cross-links (hydrogen bonds and sulphur bridges) loosened, and with heavier isotopes. fold: 1 as found in nature, 0 undone.
+// Atoms keep their order, so strike and listening points stay put. Takes up to about a third of a second.
+inline std::unique_ptr<Molecule> refold (const Molecule& from, float fold, float isotope = 0)
+{
+    auto out = std::make_unique<Molecule> (from); auto& m = *out; const auto n = (size_t) m.n, mm = (size_t) m.m; m.fold = fold; if (isotope > 0) makeHeavy (m, isotope);
     std::vector<int> root (n); std::iota (root.begin(), root.end(), 0); auto find = [&root] (int i) { while (root[(size_t) i] != i) i = root[(size_t) i] = root[(size_t) root[(size_t) i]]; return i; };
     int pieces = m.n; for (size_t q = 0; q < (size_t) m.e; ++q) if (! m.link[q]) if (const int a = find (m.src[q]), b = find (m.dst[q]); a != b) { root[(size_t) a] = b; --pieces; }
     // Separate strands must stay just about joined. This is weak enough for each to ring almost alone, but not so weak that

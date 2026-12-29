@@ -55,10 +55,10 @@ public:
     Processor() : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo())), state (*this, nullptr, "state", layout())
     {
         molecules();
-        for (auto* id : { "method", "molecule", "strike", "listen", "decay", "damping", "hardness", "gain", "realAtoms", "listenRight", "stereo", "excitation", "fold", "sizeTuning", "width", "pull", "drift" }) raw[id] = state.getRawParameterValue (id);
+        for (auto* id : { "method", "molecule", "strike", "listen", "decay", "damping", "hardness", "gain", "realAtoms", "listenRight", "stereo", "excitation", "fold", "sizeTuning", "width", "pull", "drift", "isotope", "temperature" }) raw[id] = state.getRawParameterValue (id);
         method = raw["method"]; molecule = raw["molecule"]; strike = raw["strike"]; listen = raw["listen"];
         decay = raw["decay"]; damping = raw["damping"]; hardness = raw["hardness"]; gain = raw["gain"]; realAtoms = raw["realAtoms"];
-        listenRight = raw["listenRight"]; stereo = raw["stereo"]; excitation = raw["excitation"]; fold = raw["fold"]; sizeTuning = raw["sizeTuning"]; width = raw["width"]; pull = raw["pull"]; drift = raw["drift"]; startTimerHz (30);
+        listenRight = raw["listenRight"]; stereo = raw["stereo"]; excitation = raw["excitation"]; fold = raw["fold"]; sizeTuning = raw["sizeTuning"]; width = raw["width"]; pull = raw["pull"]; drift = raw["drift"]; isotope = raw["isotope"]; temperature = raw["temperature"]; startTimerHz (30);
     }
     static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     {
@@ -73,7 +73,8 @@ public:
                  std::make_unique<F> (ID { "listenRight", 2 }, "Listen right", R (0, 1), v.listenRight), std::make_unique<juce::AudioParameterBool> (ID { "stereo", 2 }, "Stereo", true),
                  std::make_unique<C> (ID { "excitation", 2 }, "Excitation", excitationNames, 0), std::make_unique<F> (ID { "fold", 2 }, "Fold", R (0, 1), 1.f),
                  std::make_unique<juce::AudioParameterBool> (ID { "sizeTuning", 3 }, "Size tuning", false),
-                 std::make_unique<F> (ID { "width", 4 }, "Strike width", R (0, 1), 0.f), std::make_unique<F> (ID { "pull", 4 }, "Harmonic pull", R (0, 1), 0.f), std::make_unique<F> (ID { "drift", 4 }, "Drift", R (0, 1), 0.f) };
+                 std::make_unique<F> (ID { "width", 4 }, "Strike width", R (0, 1), 0.f), std::make_unique<F> (ID { "pull", 4 }, "Harmonic pull", R (0, 1), 0.f), std::make_unique<F> (ID { "drift", 4 }, "Drift", R (0, 1), 0.f),
+                 std::make_unique<F> (ID { "isotope", 5 }, "Isotope", R (0, 1), 0.f), std::make_unique<F> (ID { "temperature", 5 }, "Temperature", R (0, 1), 0.f) };
     }
     void prepareToPlay (double sr, int) override
     {
@@ -97,11 +98,11 @@ public:
             if (msg.isNoteOn())
             {
                 mol::Settings s; s.method = (int) method->load(); s.strike = strike->load(); s.listen = listen->load();
-                s.decay = decay->load(); s.damping = damping->load(); s.hardness = hardness->load(); s.excitation = (int) excitation->load(); s.width = width->load(); s.pull = pull->load(); s.drift = drift->load();
+                s.decay = decay->load(); s.damping = damping->load(); s.hardness = hardness->load(); s.excitation = (int) excitation->load(); s.width = width->load(); s.pull = pull->load(); s.drift = drift->load(); s.temperature = temperature->load();
                 s.listenRight = right != nullptr && stereo->load() > 0.5f ? listenRight->load() : -1.f;
                 const auto* found = find ((int) molecule->load(), realAtoms->load() > 0.5f); if (found == nullptr) continue; // no file loaded yet
                 const auto& m3 = *found;
-                s.character = 1; if (sizeTuning->load() > 0.5f) s.octaves = mol::sizeOctaves (m3);
+                s.character = 1; if (sizeTuning->load() > 0.5f) s.octaves = mol::sizeOctaves (*findNatural ((int) molecule->load(), realAtoms->load() > 0.5f)); // by its natural weight, so that isotopes never move it an octave
                 mol::Strike hit; hit.f0 = synth.noteOn (m3, s, msg.getNoteNumber(), msg.getFloatVelocity());
                 hit.molecule = m3.id; hit.atom = m3.atomAt (s.strike); hit.velocity = msg.getFloatVelocity(); hit.settings = s; hit.note = msg.getNoteNumber();
                 hit.seconds = juce::Time::getMillisecondCounterHiRes() * 0.001; strikes.push (hit);
@@ -138,7 +139,7 @@ public:
             if (saved.isValid() && unpack (saved["data"].toString(), s)) { s.note = saved["note"].toString().toStdString(); install (mol::build (s), saved["name"], s.note); } // under half a second, and ready before the first note
             else install (nullptr, {}, {});
             if (beforeVoices) applyVoice(); // saved before molecules had voices of their own
-            if (const auto w = wantedFold(); w.base != nullptr) { auto f = mol::refold (*w.base, w.amount); const juce::ScopedLock gui (moleculeLock); useFolded (std::move (f), w.base->id, w.amount); } // ready before the first note
+            if (const auto w = wantedFold(); w.base != nullptr) { auto f = mol::refold (*w.base, w.amount, w.isotope); const juce::ScopedLock gui (moleculeLock); useFolded (std::move (f), w.base->id, w.amount, w.isotope); } // ready before the first note
         }
     }
 
@@ -146,8 +147,9 @@ public:
     // Call while holding either the audio callback lock or moleculeLock.
     const mol::Molecule* find (int index, bool real) const
     {
-        const auto* base = findNatural (index, real); return base != nullptr && folded != nullptr && foldedFrom == base->id && fold->load() < 0.995f ? folded.get() : base;
+        const auto* base = findNatural (index, real); return base != nullptr && folded != nullptr && foldedFrom == base->id && altered (*base) ? folded.get() : base;
     }
+    bool altered (const mol::Molecule& m) const { return (m.folds() && fold->load() < 0.995f) || isotope->load() > 0.005f; }
     const mol::Molecule* findNatural (int index, bool real) const
     {
         if (index != loadedIndex) { const auto& p = molecules()[(size_t) index]; return real ? &p.real : &p.shape; }
@@ -199,16 +201,17 @@ private:
     {
         for (int k = 0; k < synth.numEnded; ++k) { mol::Strike e; e.ends = true; e.note = synth.ended[(size_t) k]; e.seconds = juce::Time::getMillisecondCounterHiRes() * 0.001; strikes.push (e); } synth.numEnded = 0;
     }
-    //== Folding == The vibrations are solved again in the background whenever the knob or the molecule changes. Notes already ringing are left alone.
-    struct Wanted { const mol::Molecule* base = nullptr; float amount = 1; };
+    //== Folding and isotopes == The vibrations are solved again in the background whenever a knob or the molecule changes. Notes already ringing are left alone.
+    struct Wanted { const mol::Molecule* base = nullptr; float amount = 1, isotope = 0; };
     Wanted wantedFold() const
     {
-        const float amount = std::round (fold->load() * 100) / 100; const auto* base = findNatural ((int) molecule->load(), realAtoms->load() > 0.5f);
-        return base == nullptr || ! base->folds() || amount > 0.994f || (folded != nullptr && foldedFrom == base->id && std::abs (foldedBy - amount) < 0.001f) ? Wanted() : Wanted { base, amount };
+        const float heavy = std::round (isotope->load() * 100) / 100; const auto* base = findNatural ((int) molecule->load(), realAtoms->load() > 0.5f);
+        if (base == nullptr || ! altered (*base)) return {}; const float amount = base->folds() ? std::round (fold->load() * 100) / 100 : 1.f;
+        return folded != nullptr && foldedFrom == base->id && std::abs (foldedBy - amount) < 0.001f && std::abs (heavyBy - heavy) < 0.001f ? Wanted() : Wanted { base, amount, heavy };
     }
-    void useFolded (std::unique_ptr<mol::Molecule> next, uint64_t from, float amount) // call while holding moleculeLock
+    void useFolded (std::unique_ptr<mol::Molecule> next, uint64_t from, float amount, float heavy) // call while holding moleculeLock
     {
-        const juce::ScopedLock audio (getCallbackLock()); std::swap (folded, next); foldedFrom = from; foldedBy = amount; if (next != nullptr) retired.push_back (std::move (next));
+        const juce::ScopedLock audio (getCallbackLock()); std::swap (folded, next); foldedFrom = from; foldedBy = amount; heavyBy = heavy; if (next != nullptr) retired.push_back (std::move (next));
     }
     void timerCallback() override
     {
@@ -216,13 +219,13 @@ private:
         if (! retired.empty()) { const juce::ScopedLock audio (getCallbackLock()); for (auto& m : retired) if (! synth.uses (m.get())) done.push_back (std::move (m)); retired.erase (std::remove (retired.begin(), retired.end(), nullptr), retired.end()); }
         const auto w = wantedFold(); if (folding || w.base == nullptr) return;
         folding = true; juce::WeakReference<Processor> self (this); auto base = std::make_shared<mol::Molecule> (*w.base); // a copy, as a loaded molecule may be replaced meanwhile
-        pool.addJob ([self, base, amount = w.amount]
+        pool.addJob ([self, base, amount = w.amount, heavy = w.isotope]
         {
-            auto result = std::make_shared<std::unique_ptr<mol::Molecule>> (mol::refold (*base, amount));
-            juce::MessageManager::callAsync ([self, result, from = base->id, amount] { if (self == nullptr) return; self->folding = false; const juce::ScopedLock sl (self->moleculeLock); self->useFolded (std::move (*result), from, amount); });
+            auto result = std::make_shared<std::unique_ptr<mol::Molecule>> (mol::refold (*base, amount, heavy));
+            juce::MessageManager::callAsync ([self, result, from = base->id, amount, heavy] { if (self == nullptr) return; self->folding = false; const juce::ScopedLock sl (self->moleculeLock); self->useFolded (std::move (*result), from, amount, heavy); });
         });
     }
-    std::unique_ptr<mol::Molecule> folded; uint64_t foldedFrom = 0; float foldedBy = 1; bool folding = false; std::vector<std::unique_ptr<mol::Molecule>> retired;
+    std::unique_ptr<mol::Molecule> folded; uint64_t foldedFrom = 0; float foldedBy = 1, heavyBy = 0; bool folding = false; std::vector<std::unique_ptr<mol::Molecule>> retired;
     void install (std::unique_ptr<mol::Pair> next, const juce::String& name, const juce::String& note)
     {
         const juce::ScopedLock gui (moleculeLock); { const juce::ScopedLock audio (getCallbackLock()); synth.reset(); std::swap (loaded, next); }
@@ -250,7 +253,7 @@ private:
     }
     std::unique_ptr<mol::Pair> loaded; juce::String loadedName, loadedNote, problem; bool busy = false; juce::uint32 problemUntil = 0; int loads = 0;
     std::map<juce::String, std::atomic<float>*> raw;
-    std::atomic<float> *method, *molecule, *strike, *listen, *decay, *damping, *hardness, *gain, *realAtoms, *listenRight, *stereo, *excitation, *fold, *sizeTuning, *width, *pull, *drift;
+    std::atomic<float> *method, *molecule, *strike, *listen, *decay, *damping, *hardness, *gain, *realAtoms, *listenRight, *stereo, *excitation, *fold, *sizeTuning, *width, *pull, *drift, *isotope, *temperature;
     juce::SmoothedValue<float> level;
     mol::Synth synth;
     juce::ThreadPool pool { 1 }; // last, so that it stops first
@@ -284,19 +287,21 @@ public:
         const Knob all[] { { "hardness", "Hardness", "Soft and dull to hard and bright", look::excite }, { "fold", "Fold", "Loosens the links that hold a protein or DNA in shape", look::molecule }, { "decay", "Decay", "How long the lowest vibration rings", look::ringing },
                            { "damping", "Damping", "How much sooner high overtones die away", look::ringing }, { "gain", "Volume", "", look::listen },
                            { "width", "Width", "From a sharp tap on one atom to a broad mallet that pushes a whole region", look::excite }, { "pull", "Harmonic", "Pulls the overtones onto true harmonics, so that chords blend", look::ringing },
-                           { "drift", "Drift", "The listening points swap places and back as each note rings, walking along the bonds. Higher is faster.", look::listen } };
+                           { "drift", "Drift", "The listening points swap places and back as each note rings, walking along the bonds. Higher is faster.", look::listen },
+                           { "isotope", "Isotope", "Swaps a scattering of atoms for heavier isotopes, which shifts the overtones. Beyond 50% they are heavier than any real ones.", look::molecule },
+                           { "temperature", "Temperature", "Heat makes every overtone wander in pitch and notes fade sooner", look::molecule } };
         for (size_t k = 0; k < knobs.size(); ++k)
         {
             auto& s = knobs[k]; addAndMakeVisible (s); /* first, so that it takes on the style */ s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag); s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 18); s.setColour (juce::Slider::rotarySliderFillColourId, all[k].colour); s.setTooltip (all[k].tip);
             links[k] = std::make_unique<Slide> (p.state, all[k].id, s); const bool percent = k < 2 || k == 3 || k > 4; if (auto* q = p.state.getParameter (all[k].id)) s.setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
             s.textFromValueFunction = [k, percent] (double x) { return percent ? juce::String (juce::roundToInt (x * 100)) + "%" : k == 2 ? juce::String (x, x < 1 ? 2 : 1) + " s" : juce::String (std::abs (x) < 0.05 ? 0.0 : x, 1) + " dB"; };
             s.valueFromTextFunction = [percent] (const juce::String& t) { return t.getDoubleValue() / (percent ? 100 : 1); }; s.updateText();
-            labels[k].setText (all[k].name, juce::dontSendNotification); labels[k].setFont (look::font (14)); labels[k].setJustificationType (juce::Justification::centred); addAndMakeVisible (labels[k]);
+            labels[k].setText (all[k].name, juce::dontSendNotification); labels[k].setFont (look::font (14)); labels[k].setJustificationType (juce::Justification::centred); labels[k].setBorderSize ({ 0, 0, 0, 0 }); addAndMakeVisible (labels[k]);
         }
         knobs[1].setComponentID ("foldKnob");
         using K = juce::MidiKeyboardComponent; keys.setColour (K::whiteNoteColourId, juce::Colour (0xffc9d0d7)); keys.setColour (K::blackNoteColourId, juce::Colour (0xff232a31)); keys.setColour (K::keySeparatorLineColourId, look::ink); keys.setColour (K::shadowColourId, juce::Colours::transparentBlack);
         keys.setColour (K::keyDownOverlayColourId, look::excite); keys.setColour (K::mouseOverKeyOverlayColourId, look::excite.withAlpha (0.35f)); keys.setColour (K::textLabelColourId, juce::Colour (0xff4a545e)); keys.setAvailableRange (24, 96); keys.setScrollButtonsVisible (false);
-        timerCallback(); startTimerHz (12); setResizable (true, true); setResizeLimits (1080, 600, 1900, 1400); setSize (1140, 760);
+        timerCallback(); startTimerHz (12); setResizable (true, true); setResizeLimits (1240, 600, 1900, 1400); setSize (1280, 780);
     }
     ~Editor() override { setLookAndFeel (nullptr); }
     void paint (juce::Graphics& g) override
@@ -314,10 +319,10 @@ public:
         auto r = getLocalBounds(); keys.setBounds (r.removeFromBottom (72)); keys.setKeyWidth ((float) getWidth() / 43.f); panel = r.removeFromBottom (142);
         auto top = r.removeFromTop (70).reduced (16, 0).withTrimmedTop (12); method.setBounds (top.removeFromRight (310).withHeight (32)); top.removeFromRight (12); load.setBounds (top.removeFromRight (78).withHeight (32));
         next.setBounds (top.removeFromRight (30).withHeight (32)); back.setBounds (top.removeFromRight (30).withHeight (32)); top.removeFromRight (8); molecule.setBounds (top.removeFromTop (34)); caption.setBounds (top.removeFromTop (20)); view.setBounds (r);
-        auto p = panel.reduced (16, 12); const float share[] { 0.33f, 0.2f, 0.25f, 0.22f }; const int w = p.getWidth(); for (size_t k = 0; k < 4; ++k) { auto g = p.removeFromLeft (juce::roundToInt ((float) w * share[k])); if (k > 0) g.removeFromLeft (16); if (k < 3) g.removeFromRight (16); groups[k] = g; }
+        auto p = panel.reduced (16, 12); const float share[] { 0.285f, 0.29f, 0.235f, 0.19f }; const int w = p.getWidth(); for (size_t k = 0; k < 4; ++k) { auto g = p.removeFromLeft (juce::roundToInt ((float) w * share[k])); if (k > 0) g.removeFromLeft (16); if (k < 3) g.removeFromRight (16); groups[k] = g; }
         auto knob = [this] (size_t k, juce::Rectangle<int> a) { labels[k].setBounds (a.removeFromTop (20)); knobs[k].setBounds (a); }; auto g = groups;
         knob (5, g[0].removeFromRight (72)); knob (0, g[0].removeFromRight (72)); g[0].removeFromTop (44); excitation.setBounds (g[0].removeFromTop (32).withTrimmedRight (8));
-        knob (1, g[1].removeFromRight (72)); g[1].removeFromTop (34); real.setBounds (g[1].removeFromTop (24)); g[1].removeFromTop (6); sizes.setBounds (g[1].removeFromTop (24));
+        knob (9, g[1].removeFromRight (72)); knob (8, g[1].removeFromRight (72)); knob (1, g[1].removeFromRight (72)); g[1].removeFromTop (34); real.setBounds (g[1].removeFromTop (24)); g[1].removeFromTop (6); sizes.setBounds (g[1].removeFromTop (24));
         g[2].removeFromLeft (36); knob (2, g[2].removeFromLeft (g[2].getWidth() / 3)); knob (3, g[2].removeFromLeft (g[2].getWidth() / 2)); knob (6, g[2]);
         knob (4, g[3].removeFromRight (72)); knob (7, g[3].removeFromRight (72)); g[3].removeFromTop (48); stereo.setBounds (g[3].removeFromTop (24));
     }
@@ -337,8 +342,8 @@ private:
     look::Style style; Processor& proc; std::unique_ptr<juce::FileChooser> chooser; juce::TooltipWindow tips { this, 600 };
     using Slide = juce::AudioProcessorValueTreeState::SliderAttachment; using Button = juce::AudioProcessorValueTreeState::ButtonAttachment;
     MoleculeView view; look::Keys keys; juce::ComboBox molecule; look::Choice method, excitation; juce::Label caption; juce::TextButton load { "Load file" }, back { "<" }, next { ">" }; juce::ToggleButton real { "Real atoms" }, sizes { "Size tuning" }, stereo { "Stereo" };
-    std::array<juce::Slider, 8> knobs; std::array<juce::Label, 8> labels; std::array<juce::Rectangle<int>, 4> groups; juce::Rectangle<int> panel; bool started = false;
-    std::unique_ptr<juce::ParameterAttachment> moleculeLink; std::unique_ptr<Button> realLink, stereoLink, sizeLink; std::array<std::unique_ptr<Slide>, 8> links;
+    std::array<juce::Slider, 10> knobs; std::array<juce::Label, 10> labels; std::array<juce::Rectangle<int>, 4> groups; juce::Rectangle<int> panel; bool started = false;
+    std::unique_ptr<juce::ParameterAttachment> moleculeLink; std::unique_ptr<Button> realLink, stereoLink, sizeLink; std::array<std::unique_ptr<Slide>, 10> links;
 };
 
 juce::AudioProcessorEditor* Processor::createEditor() { return new Editor (*this); }

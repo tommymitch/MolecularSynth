@@ -21,11 +21,14 @@ One instrument, three ways of sounding the same molecule (`Source/Engine.h`): re
   the structure; how far is a matter of taste. You hear how fast the listening atoms move, which brings out the overtones. With Resonators, vibrations that stretch weak links also fade sooner.
 - **Size tuning** plays big molecules lower and small ones higher, in whole octaves.
 - **Excitation:** a strike, a noise burst, or a bow or breath that sounds while the key or sustain pedal is held. **Blow** is rushing air mixed with soft puffs at the note's pitch, both wavering a little; it is not a simulation of a mouthpiece. The bow is a steady train of slips at the note's pitch, not a friction simulation.
-- **Width** spreads the strike over the atoms around the struck one, by distance through space. A broad mallet wakes the slow, whole-molecule vibrations and leaves the fine ones quiet. The glow in the picture shows how far it reaches.
+- **Width** spreads the strike over the atoms around the struck one, by distance through space. A broad mallet wakes the slow, whole-molecule vibrations and leaves the fine ones quiet. The atoms it pushes turn orange in the picture.
 - **Harmonic** pulls each overtone towards the nearest true harmonic of the note. In between, neighbours beat against each other. Mass-spring notes are then played by the equivalent bank of resonators, as real springs keep the overtones they have.
   With Waveguide, which is harmonic already, it narrows the shimmer round each harmonic.
 - **Drift** makes the two listening points swap places and back as each note rings, walking along the bonds by the straightest of the shortest ways (blue dots in the picture), up to four times a second. In mono they walk to the struck atom and back.
   Quiet atoms on the way are turned up a little to keep the level even.
+- **Isotope** swaps a random scattering of atoms (always the same ones) for heavier isotopes; they turn violet in the picture, and grow with the knob. Up to 50% it is real chemistry, with about half the atoms becoming deuterium, carbon-13 and so on.
+  Beyond that they grow heavier than any real atom of their kind. The note stays in tune and the overtones shift. Like Fold, it is worked out in the background.
+- **Temperature** makes every overtone wander slowly in pitch, by up to about a third of a semitone either way, while the note itself stays put, and makes notes fade up to three times as fast. Mass-spring notes are then played by resonators. It is an effect, not a simulation of heat.
 - **Stereo** listens at two atoms. Drag the rings to move them, or right-click an atom for left and shift-right-click for right. Projects saved before stereo existed open in mono.
 - Settings apply from the next note; volume applies immediately.
 - **Chords:** up to 16 notes, and always at least eight. Mass-spring notes that would need more than about 7% of a CPU core are played by an equivalent bank of resonators.
@@ -33,7 +36,7 @@ One instrument, three ways of sounding the same molecule (`Source/Engine.h`): re
   (up to 40 harmonics and the strongest vibrations). It departs from a literal network of tubes in three ways: the harmonics themselves are strengthened to hold the pitch (more so when many slow vibrations crowd round the note), wide vibrations
   fade sooner, and notes start with the vibrations already spread out, because a real wave would reach the listening atom late on low notes.
 - Picture (`Source/MoleculeView.h`, `Source/Vibration.h`): drag to turn, scroll to zoom. Pink and green are opposite directions of movement.
-  A strike raises a small bump that spreads from atom to atom along the bonds, reflects and settles; the bow sends out ripples, as fine as each molecule can carry to its far end (uneven or solid ones trap the finest), with their strength evened out along the way. It is built from the molecule's own vibrations, slowed so that a wave takes about a second
+  A strike raises a small bump that spreads from atom to atom along the bonds, reflects and settles; the bow sends out ripples, as fine as each molecule can carry to its far end (uneven or solid ones trap the finest), with their strength evened out along the way. It is built from the molecule's own vibrations, slowed so that a wave takes a little over half a second
   to cross, whatever the note, and it fades with the Decay knob, though a short decay is stretched so that you can see the wave. Faint movement is exaggerated. "Move atoms" directions are illustrative.
 - `Tools/make_molecules.py <pdb folder> Resources` rebuilds the molecule data (needs numpy, scipy). `Tools/make_from_pdb.cpp` makes the other proteins and small molecules from `Tools/pdb`; `Tools/sdf_to_pdb.py` converts PubChem files for it.
   The envelope protein's five helices are joined by estimated contacts (`make_from_pdb 7k3g_model1.pdb out.mol ABCDE contacts`). Loading 7K3G yourself plays one helix.

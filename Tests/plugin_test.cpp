@@ -55,7 +55,7 @@ int main (int, char** v)
         }
         { // picture of the smallest window
             auto save = [&] (juce::Component& x, const char* n) { auto img = x.createComponentSnapshot (x.getLocalBounds()); juce::File f (juce::File (juce::String (v[1])).getChildFile (n)); f.deleteFile(); juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os); };
-            const auto was = e->getBounds(); e->setSize (1080, 600); save (*e, "small.png"); e->setBounds (was);
+            const auto was = e->getBounds(); e->setSize (1240, 600); save (*e, "small.png"); e->setBounds (was);
         }
         { // picking a molecule loads its voice; automation, or character at zero, leaves the settings alone
             auto get = [&] (const char* id) { for (auto* x : p->getParameters()) if (auto* w = dynamic_cast<juce::AudioProcessorParameterWithID*> (x); w && w->paramID == id) return x->getValue(); return -1.f; };
@@ -72,9 +72,9 @@ int main (int, char** v)
         auto sides = [] (juce::AudioProcessor& x) { x.setRateAndBufferSizeDetails (48000, 512); x.prepareToPlay (48000, 512); juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.f), 0); float d = 0; for (int k = 0; k < 20; ++k) { b.clear(); x.processBlock (b, m); m.clear(); for (int q = 0; q < 512; ++q) d = std::max (d, std::abs (b.getSample (0, q) - b.getSample (1, q))); } return d; };
         const float two = sides (*c); set (*c, "stereo", 0); check ("stereo on: two sides; off: identical", two > 0.01f && sides (*c) == 0);
         juce::MemoryBlock old; c->getStateInformation (old); // the same, as an older version would have saved it
-        if (auto x = juce::AudioProcessor::getXmlFromBinary (old.getData(), (int) old.getSize())) { for (auto* id : { "stereo", "listenRight", "fold", "excitation", "sizeTuning", "width", "pull", "drift" }) if (auto* e = x->getChildByAttribute ("id", id)) x->removeChildElement (e, true); set (*c, "stereo", 0); set (*c, "sizeTuning", 1); set (*c, "fold", 0); set (*c, "excitation", 2 / 3.f); for (auto* id : { "width", "pull", "drift" }) set (*c, id, .6f); juce::MemoryBlock b; juce::AudioProcessor::copyXmlToBinary (*x, b); x->removeAttribute ("voices"); juce::AudioProcessor::copyXmlToBinary (*x, b); std::unique_ptr<juce::AudioProcessor> d (createPluginFilter()); d->setStateInformation (b.getData(), (int) b.getSize()); check ("older projects gain stereo", sides (*d) > 0.01f); auto was = play (*d, 512, 0, 300); c->setStateInformation (b.getData(), (int) b.getSize()); auto is = play (*c, 512, 0, 300); check ("older projects open the same whatever was set before", diff (was, is) < 1e-6f); { set (*d, "decay", .33f); juce::MemoryBlock again; d->getStateInformation (again); std::unique_ptr<juce::AudioProcessor> f (createPluginFilter()); f->setStateInformation (again.getData(), (int) again.getSize()); float kept = -1; for (auto* y : f->getParameters()) if (auto* w = dynamic_cast<juce::AudioProcessorParameterWithID*> (y); w && w->paramID == "decay") kept = y->getValue(); check ("changes to an older project survive saving again", std::abs (kept - .33f) < .01f); } set (*c, "stereo", 0); set (*c, "decay", .8f); }
+        if (auto x = juce::AudioProcessor::getXmlFromBinary (old.getData(), (int) old.getSize())) { for (auto* id : { "stereo", "listenRight", "fold", "excitation", "sizeTuning", "width", "pull", "drift", "isotope", "temperature" }) if (auto* e = x->getChildByAttribute ("id", id)) x->removeChildElement (e, true); set (*c, "stereo", 0); set (*c, "sizeTuning", 1); set (*c, "fold", 0); set (*c, "excitation", 2 / 3.f); for (auto* id : { "width", "pull", "drift", "isotope", "temperature" }) set (*c, id, .6f); juce::MemoryBlock b; juce::AudioProcessor::copyXmlToBinary (*x, b); x->removeAttribute ("voices"); juce::AudioProcessor::copyXmlToBinary (*x, b); std::unique_ptr<juce::AudioProcessor> d (createPluginFilter()); d->setStateInformation (b.getData(), (int) b.getSize()); check ("older projects gain stereo", sides (*d) > 0.01f); auto was = play (*d, 512, 0, 300); c->setStateInformation (b.getData(), (int) b.getSize()); auto is = play (*c, 512, 0, 300); check ("older projects open the same whatever was set before", diff (was, is) < 1e-6f); { set (*d, "decay", .33f); juce::MemoryBlock again; d->getStateInformation (again); std::unique_ptr<juce::AudioProcessor> f (createPluginFilter()); f->setStateInformation (again.getData(), (int) again.getSize()); float kept = -1; for (auto* y : f->getParameters()) if (auto* w = dynamic_cast<juce::AudioProcessorParameterWithID*> (y); w && w->paramID == "decay") kept = y->getValue(); check ("changes to an older project survive saving again", std::abs (kept - .33f) < .01f); } set (*c, "stereo", 0); set (*c, "decay", .8f); }
         { set (*c, "molecule", 14 / 30.f); auto a = play (*c, 512, 0, 300); set (*c, "sizeTuning", 1); auto b = play (*c, 512, 0, 300); set (*c, "sizeTuning", 0); set (*c, "molecule", 12 / 30.f); check ("size tuning changes the sound", diff (a, b) > .02f); }
-        for (int m = 0; m < 3; ++m) for (auto* id : { "width", "pull", "drift" }) // each new control changes the sound, at any block size, and leaves no trace when turned back
+        for (int m = 0; m < 3; ++m) for (auto* id : { "width", "pull", "drift", "temperature" }) // each new control changes the sound, at any block size, and leaves no trace when turned back
         {
             set (*c, "method", (float) m / 2.f); auto a = play (*c, 512, 0, 300); set (*c, id, .6f); auto b = play (*c, 512, 0, 300), b2 = play (*c, 128, 0, 300); set (*c, id, 0); auto z = play (*c, 512, 0, 300);
             check ((juce::String (id) + " changes the sound, method " + juce::String (m)).toRawUTF8(), diff (a, b) > .01f && diff (b, b2) < 1e-4f && diff (a, z) < 1e-6f);
@@ -96,6 +96,11 @@ int main (int, char** v)
         set (*c, "excitation", 0); set (*c, "decay", .5f); wait (100); auto whole = play (*c, 512, 0, 300); set (*c, "fold", .1f); wait (1500); auto loose = play (*c, 512, 0, 300); check ("fold changes the sound", diff (whole, loose) > 0.01f);
         juce::MemoryBlock st2; c->getStateInformation (st2); std::unique_ptr<juce::AudioProcessor> d (createPluginFilter()); d->setStateInformation (st2.getData(), (int) st2.getSize()); auto again = play (*d, 512, 0, 300); check ("a saved project is folded the same from its first note", diff (loose, again) < 1e-4f);
         { juce::AudioBuffer<float> b (2, 512); bool fine = true; for (int k = 0; k < 150; ++k) { if (k % 5 == 0) set (*c, "fold", (float) (k % 50) / 50.f); if (k % 40 == 0) set (*c, "molecule", (float) (std::array<int, 4> { 12, 8, 1, 10 })[(size_t) (k / 40 % 4)] / 30.f); juce::MidiBuffer m; if (k % 3 == 0) { set (*c, "excitation", (float) (k / 3 % 4) / 3.f); m.addEvent (juce::MidiMessage::noteOn (1, 40 + k % 30, 1.f), 0); } m.addEvent (juce::MidiMessage::noteOff (1, 40 + (k + 20) % 30), 10); b.clear(); c->processBlock (b, m); fine &= std::isfinite (b.getMagnitude (0, 512)) && b.getMagnitude (0, 512) <= 1.f; wait (10); } check ("turning fold while notes ring", fine); }
+        { // isotopes, on a molecule with nothing to fold, and through a saved project
+            set (*c, "fold", 1); set (*c, "excitation", 0); set (*c, "molecule", 1 / 30.f); wait (300); auto plain = play (*c, 512, 0, 300); set (*c, "isotope", 1); wait (1000); auto heavy = play (*c, 512, 0, 300); check ("isotope changes the sound", diff (plain, heavy) > .01f);
+            juce::MemoryBlock b; c->getStateInformation (b); std::unique_ptr<juce::AudioProcessor> d2 (createPluginFilter()); d2->setStateInformation (b.getData(), (int) b.getSize()); auto same = play (*d2, 512, 0, 300); check ("a saved project keeps its isotopes from its first note", diff (heavy, same) < 1e-4f);
+            set (*c, "isotope", 0); wait (300); auto again2 = play (*c, 512, 0, 300); check ("isotope at zero is the original", diff (plain, again2) < 1e-6f);
+        }
         set (*c, "fold", 1); wait (500); set (*c, "molecule", 12 / 30.f); auto back = play (*c, 512, 0, 300); check ("fold at 100% is the original", true && top (back, 0, 20000) > 0.02f);
         set (*c, "fold", .3f); wait (40); c.reset(); wait (500); check ("closing while folding", true);
     }
@@ -141,13 +146,32 @@ int main (int, char** v)
         }
         p->editorBeingDeleted (e.get());
     }
-    // Strips of the travelling wave, to look at: a strike at 0.1, 0.4, 0.7 and 1 s, and a bow every 0.05 s from 1 s
+    // Width: the atoms a broad strike covers turn orange
+    for (int k : { 0, 23 })
+    {
+        std::unique_ptr<juce::AudioProcessor> c (createPluginFilter()); set (*c, "molecule", k / 30.f); set (*c, "strike", .3f); set (*c, "width", .4f); std::unique_ptr<juce::AudioProcessorEditor> e (c->createEditorAndMakeActive()); auto* view = e->findChildWithID ("moleculeView");
+        auto orange = [&] { auto img = view->createComponentSnapshot (view->getLocalBounds()); int n = 0; for (int y = 0; y < img.getHeight(); ++y) for (int x = 0; x < img.getWidth(); ++x) { const auto p = img.getPixelAt (x, y); n += p.getRed() > 100 && p.getRed() > p.getGreen() + 20 && p.getGreen() > p.getBlue() + 20; } return n; };
+        const int wide = orange(); auto img = view->createComponentSnapshot (view->getLocalBounds()); juce::File f (juce::File (juce::String (v[1])).getChildFile ("width" + juce::String (k) + ".png")); f.deleteFile(); { juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os); }
+        set (*c, "width", 0); check ("width tints the atoms it covers", wide > orange() + 150); c->editorBeingDeleted (e.get());
+    }
+    // Isotope: the atoms swapped for heavier ones turn violet and swell, more so further up the knob
+    for (int k : { 0, 1, 4, 23 })
+    {
+        std::unique_ptr<juce::AudioProcessor> c (createPluginFilter()); set (*c, "molecule", k / 30.f); std::unique_ptr<juce::AudioProcessorEditor> e (c->createEditorAndMakeActive()); auto* view = e->findChildWithID ("moleculeView");
+        std::array<int, 3> seen {}; for (size_t q = 0; q < 3; ++q)
+        {
+            set (*c, "isotope", .5f * (float) q); juce::MessageManager::getInstance()->runDispatchLoopUntil (1200); auto img = view->createComponentSnapshot (view->getLocalBounds()); for (int y = 0; y < img.getHeight(); ++y) for (int x = 0; x < img.getWidth(); ++x) { const auto p = img.getPixelAt (x, y); seen[q] += p.getBlue() > 110 && p.getBlue() > p.getRed() + 25 && p.getRed() > p.getGreen() + 20; }
+            juce::File f (juce::File (juce::String (v[1])).getChildFile ("isotope" + juce::String (k) + "_" + juce::String ((int) q) + ".png")); f.deleteFile(); juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
+        }
+        check ("isotope turns atoms violet, larger further up", seen[1] > seen[0] + 150 && seen[2] > seen[1] * 1.1); c->editorBeingDeleted (e.get());
+    }
+    // Strips of the travelling wave, to look at: a strike at 0.06, 0.23, 0.4 and 0.57 s, and a bow every 0.05 s from 1 s
     for (bool bow : { false, true }) for (int k : { 0, 4, 12, 24, 29 })
     {
         std::unique_ptr<juce::AudioProcessor> c (createPluginFilter()); set (*c, "molecule", k / 30.f); set (*c, "excitation", bow ? 2 / 3.f : 0.f); set (*c, "drift", bow ? 0.f : .5f); set (*c, "strike", k == 0 ? .3f : .05f); set (*c, "listen", .15f); set (*c, "listenRight", .9f); c->setRateAndBufferSizeDetails (48000, 512); c->prepareToPlay (48000, 512);
         std::unique_ptr<juce::AudioProcessorEditor> e (c->createEditorAndMakeActive()); auto* view = dynamic_cast<MoleculeView*> (e->findChildWithID ("moleculeView")); view->rotate ({ 40, 45 }); view->setMoving (true); juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.f), 0); c->processBlock (b, m); const double t0 = juce::Time::getMillisecondCounterHiRes(); const int w = view->getWidth() / 2, h = view->getHeight(); juce::Image strip (juce::Image::RGB, w * 4, h, true); juce::Graphics g (strip);
-        for (int f = 0; f < 4; ++f) { juce::MessageManager::getInstance()->runDispatchLoopUntil (std::max (1, (int) (t0 + (bow ? 1000 + 50 * f : 100 + 300 * f) - juce::Time::getMillisecondCounterHiRes()))); g.drawImageAt (view->createComponentSnapshot ({ w / 2, 0, w, h }), f * w, 0); }
+        for (int f = 0; f < 4; ++f) { juce::MessageManager::getInstance()->runDispatchLoopUntil (std::max (1, (int) (t0 + (bow ? 1000 + 50 * f : 60 + 170 * f) - juce::Time::getMillisecondCounterHiRes()))); g.drawImageAt (view->createComponentSnapshot ({ w / 2, 0, w, h }), f * w, 0); }
         juce::File f (juce::File (juce::String (v[1])).getChildFile ((bow ? "bow" : "wave") + juce::String (k) + ".png")); f.deleteFile(); juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (strip, os); c->editorBeingDeleted (e.get());
     }
     // Clean picture for the README

@@ -14,6 +14,7 @@
 - [x] **HIV capsid:** the cone-shaped shell, one point per cluster of proteins
 - [x] **Strike width, harmonic pull and moving listener**
 - [x] **More structures:** Mobius strip, carbon doughnut, zeolite, dodecahedrane, chlorophyll, transfer RNA, amyloid fibril
-- [ ] **More controls:** isotope, temperature
+- [x] **Blow** excitation
+- [x] **Isotope and temperature**
 - [ ] **Try the AU and VST3 in a DAW**
 - [ ] **Choose a licence** (JUCE is AGPL unless you have a JUCE licence)

@@ -5,6 +5,7 @@
 #include "Look.h"
 #include "PdbLoader.h"
 #include "Vibration.h"
+#include <tuple>
 
 // Passes strikes from the audio thread to the window without locking.
 class StrikeQueue
@@ -19,7 +20,7 @@ private:
 class MoleculeView : public juce::Component, private juce::Timer
 {
 public:
-    static inline const juce::Colour ink = look::ink, strikeColour = look::excite, listenColour = look::listen, bondColour { 0xff7d8a98 }, atomColour { 0xffc4ccd4 }, plusColour { 0xffff3d9a }, minusColour { 0xff35e08a };
+    static inline const juce::Colour ink = look::ink, strikeColour = look::excite, listenColour = look::listen, bondColour { 0xff7d8a98 }, atomColour { 0xffc4ccd4 }, plusColour { 0xffff3d9a }, minusColour { 0xff35e08a }, heavyColour { 0xffa45cff };
     static inline const std::vector<juce::Colour> elementColours { atomColour, juce::Colour (0xffffffff), juce::Colour (0xff5b7cff), // C H N O S P
                                                                     juce::Colour (0xffff5544), juce::Colour (0xffffd93b), juce::Colour (0xffff8c1a), juce::Colour (0xffb98cff), juce::Colour (0xffb8e986) }; // violet: anything else; pale green: chlorine
 
@@ -40,7 +41,8 @@ public:
     {
         const juce::ScopedLock sl (lock); g.fillAll (ink); g.setFont (look::font (15)); g.setColour (look::dim);
         if (! ready()) { g.drawText ("Drop a PDB file here, or press Load file", getLocalBounds(), juce::Justification::centred); return; }
-        const auto& m = current(); ringing = vibration.update (m, now(), u); project();
+        const auto& m = current(); auto weight = [&m] (size_t j) { return m.heavy.empty() ? 0.f : m.heavy[j]; }; // 1: swapped for a heavier isotope, and drawn violet
+        ringing = vibration.update (m, now(), u); project(); findStruck (m);
         order.clear();
         for (int j = 0; j < m.n; ++j) order.push_back ({ pts[(size_t) j].depth + 0.01f, j });
         for (int q = 0; q < m.e; ++q) if (m.src[(size_t) q] < m.dst[(size_t) q])
@@ -51,7 +53,7 @@ public:
             if (id < 0)
             {
                 const auto a = (size_t) m.src[(size_t) (-1 - id)], b = (size_t) m.dst[(size_t) (-1 - id)];
-                g.setColour (fogged (lit (bondColour, 0.5f * (u[a] + u[b])), 0.5f * (pts[a].fog + pts[b].fog) * (m.link[(size_t) (-1 - id)] ? 0.2f + 0.8f * m.fold : 1.f))); // cross-links fade as they loosen
+                g.setColour (fogged (lit (bondColour.interpolatedWith (heavyColour, 0.4f * (weight (a) + weight (b))).interpolatedWith (strikeColour, 0.5f * (struck[a] + struck[b])), 0.5f * (u[a] + u[b])), 0.5f * (pts[a].fog + pts[b].fog) * (m.link[(size_t) (-1 - id)] ? 0.2f + 0.8f * m.fold : 1.f))); // cross-links fade as they loosen
                 const auto gap = pts[b].pos - pts[a].pos; const float len = gap.getDistanceFromOrigin(), ra = 0.85f * pts[a].radius, rb = 0.85f * pts[b].radius;
                 if (len <= ra + rb) continue; // end the bond at each ball's surface
                 g.drawLine ({ pts[a].pos + gap * (ra / len), pts[b].pos - gap * (rb / len) }, juce::jmax (1.f, (m.weak[(size_t) (-1 - id)] ? 0.1f : 0.35f) * (pts[a].radius + pts[b].radius) * 0.5f));
@@ -59,12 +61,8 @@ public:
             else
             {
                 const auto& p = pts[(size_t) id];
-                g.drawImage (ball (m.element[(size_t) id], u[(size_t) id], p.fog), juce::Rectangle<float> (2 * p.radius, 2 * p.radius).withCentre (p.pos));
+                g.drawImage (ball (m.element[(size_t) id], u[(size_t) id], p.fog, struck[(size_t) id], weight ((size_t) id)), juce::Rectangle<float> (2 * p.radius, 2 * p.radius).withCentre (p.pos));
             }
-        }
-        if (const float reach = mol::strikeReach (value ("width")); reach > 0.001f) // the patch a broad mallet covers
-        {
-            const auto& p = pts[(size_t) m.atomAt (value ("strike"))]; const float r = 1.5f * reach * perUnit * p.near; g.setGradientFill (juce::ColourGradient (strikeColour.withAlpha (0.28f), p.pos, strikeColour.withAlpha (0.f), p.pos.translated (r, 0), true)); g.fillEllipse (juce::Rectangle<float> (2 * r, 2 * r).withCentre (p.pos));
         }
         for (auto& r : rings()) ring (g, r); // always visible, even from behind
         if (ringing && walk.size() > 1) for (int side = 0; side < (walkBoth ? 2 : 1); ++side) // where the latest note is being listened to
@@ -125,8 +123,8 @@ public:
 
 private:
     using Matrix = std::array<float, 9>;
-    struct Point { juce::Point<float> pos; float depth = 0, radius = 1, fog = 1, near = 1; };
-    static constexpr int glowSteps = 12, fogSteps = 8; // glow -12..12
+    struct Point { juce::Point<float> pos; float depth = 0, radius = 1, fog = 1; };
+    static constexpr int glowSteps = 12, fogSteps = 8, tintSteps = 6, heavySteps = 2; // glow -12..12
 
     static Matrix start() { return { 1, 0, 0, 0, 1, 0, 0, 0, 1 }; }
     static Matrix times (const Matrix& a, const Matrix& b)
@@ -140,7 +138,7 @@ private:
     bool ready() const { return chosen() != nullptr; }
     const mol::Molecule& current() const { return *chosen(); }
 
-    static float glow (float amount) { return std::tanh (1.6f * lifted (amount)); }
+    static float glow (float amount) { return std::tanh (1.3f * lifted (amount)); }
     static float lifted (float amount) { return std::pow (std::abs (amount), 0.65f); } // makes the most of faint waves, which have spread out over many atoms
     static juce::Colour lit (juce::Colour base, float amount) { return base.interpolatedWith (amount > 0 ? plusColour : minusColour, glow (amount)); }
     static juce::Colour fogged (juce::Colour c, float fog) { return ink.interpolatedWith (c, fog); }
@@ -163,29 +161,27 @@ private:
         const auto at = pts[(size_t) r.atom].pos; g.setColour (r.colour); g.drawEllipse (juce::Rectangle<float> (2 * r.radius, 2 * r.radius).withCentre (at), 2.5f);
         if (r.name[0] != 0) { g.setFont (look::font (13, true)); g.drawText (r.name, juce::Rectangle<float> (16, 16).withCentre (at + juce::Point<float> (r.name[0] == 'L' ? -r.radius - 10 : r.radius + 10, 0)), juce::Justification::centred); }
     }
-    void makeBalls (size_t element) // shaded spheres, drawn the first time each element appears
+    const juce::Image& ball (int element, float amount, float fog, float tint, float heavy) // a shaded sphere, drawn the first time it is needed
     {
-        const int size = 48; const auto rgb = [] (juce::Colour c, float l) { return c.withMultipliedBrightness (l); };
-        for (int f = 0; f < fogSteps; ++f) for (int k = -glowSteps; k <= glowSteps; ++k)
+        element = element == 7 ? 7 : std::min (element, 6); auto& set = balls[(size_t) element]; if (set.empty()) set.resize ((size_t) ((heavySteps + 1) * (tintSteps + 1) * fogSteps * (2 * glowSteps + 1)));
+        const float t = glow (amount); const int k = juce::roundToInt ((amount < 0 ? -t : t) * glowSteps), f = juce::jlimit (0, fogSteps - 1, juce::roundToInt (fog * fogSteps) - 1), o = juce::jlimit (0, tintSteps, juce::roundToInt (tint * tintSteps)), h = juce::jlimit (0, heavySteps, juce::roundToInt (heavy * heavySteps));
+        auto& im = set[(size_t) (((h * (tintSteps + 1) + o) * fogSteps + f) * (2 * glowSteps + 1) + k + glowSteps)]; if (im.isValid()) return im;
+        const int size = 48; im = juce::Image (juce::Image::ARGB, size, size, true); juce::Image::BitmapData px (im, juce::Image::BitmapData::writeOnly);
+        const float lightUp = (float) std::abs (k) / glowSteps; const auto base = elementColours[(size_t) element].interpolatedWith (heavyColour, 0.9f * (float) h / heavySteps).interpolatedWith (strikeColour, 0.9f * (float) o / tintSteps).interpolatedWith (k > 0 ? plusColour : minusColour, lightUp);
+        for (int y = 0; y < size; ++y) for (int x = 0; x < size; ++x)
         {
-            juce::Image im (juce::Image::ARGB, size, size, true);
-            { juce::Image::BitmapData px (im, juce::Image::BitmapData::writeOnly);
-              const float amount = (float) std::abs (k) / glowSteps; const auto base = elementColours[element].interpolatedWith (k > 0 ? plusColour : minusColour, amount);
-              for (int y = 0; y < size; ++y) for (int x = 0; x < size; ++x)
-              {
-                  const float dx = ((float) x + .5f) / (size / 2) - 1, dy = ((float) y + .5f) / (size / 2) - 1, d = std::sqrt (dx * dx + dy * dy); if (d >= 1) continue;
-                  const float z = std::sqrt (1 - d * d), light = juce::jlimit (0.f, 1.f, -0.45f * dx - 0.55f * dy + 0.7f * z);
-                  auto c = rgb (base, juce::jmap (light, 0.3f + 0.5f * amount, 1.f)).interpolatedWith (juce::Colours::white, 0.6f * std::pow (light, 24.f)); // lit atoms shine even in shadow
-                  px.setPixelColour (x, y, fogged (c, (float) (f + 1) / fogSteps).withAlpha (juce::jlimit (0.f, 1.f, (1 - d) * size / 4)));
-              } }
-            balls[element].push_back (im);
+            const float dx = ((float) x + .5f) / (size / 2) - 1, dy = ((float) y + .5f) / (size / 2) - 1, d = std::sqrt (dx * dx + dy * dy); if (d >= 1) continue;
+            const float z = std::sqrt (1 - d * d), light = juce::jlimit (0.f, 1.f, -0.45f * dx - 0.55f * dy + 0.7f * z);
+            const auto c = base.withMultipliedBrightness (juce::jmap (light, 0.3f + 0.5f * lightUp, 1.f)).interpolatedWith (juce::Colours::white, 0.6f * std::pow (light, 24.f)); // lit atoms shine even in shadow
+            px.setPixelColour (x, y, fogged (c, (float) (f + 1) / fogSteps).withAlpha (juce::jlimit (0.f, 1.f, (1 - d) * size / 4)));
         }
+        return im;
     }
-    const juce::Image& ball (int element, float amount, float fog)
+    void findStruck (const mol::Molecule& m) // how much of a broad strike each atom takes, 0..1, to tint it orange
     {
-        element = element == 7 ? 7 : std::min (element, 6); auto& set = balls[(size_t) element]; if (set.empty()) makeBalls ((size_t) element);
-        const float t = glow (amount); const int k = juce::roundToInt ((amount < 0 ? -t : t) * glowSteps), f = juce::jlimit (0, fogSteps - 1, juce::roundToInt (fog * fogSteps) - 1);
-        return set[(size_t) (f * (2 * glowSteps + 1) + k + glowSteps)];
+        const int atom = m.atomAt (value ("strike")); const float width = value ("width"); if (struckFor == std::make_tuple (m.id, atom, width) && struck.size() == (size_t) m.n) return;
+        struckFor = { m.id, atom, width }; if (mol::strikeReach (width) < 0.001f) { struck.assign ((size_t) m.n, 0.f); return; } // one atom: its ring says it all
+        mol::strikeShares (m, atom, width, struck); const float most = *std::max_element (struck.begin(), struck.end()); for (float& x : struck) x = std::pow (x / most, 0.4f);
     }
     void project()
     {
@@ -205,18 +201,19 @@ private:
         }
         if (u.size() != (size_t) m.n) u.assign ((size_t) m.n, 0.f);
         const auto area = getLocalBounds().toFloat().reduced (20, 30); const auto c = area.getCentre(); const float scale = 0.94f * zoom * std::min (area.getWidth(), area.getHeight()) / 2 / size;
-        pts.resize ((size_t) m.n); perUnit = scale;
+        const float heat = value ("temperature"), swelling = value ("isotope"), clock = (float) std::fmod (now(), 1000.0); pts.resize ((size_t) m.n);
         for (size_t j = 0; j < (size_t) m.n; ++j)
         {
             std::array<float, 3> x { m.xyz[3 * j], m.xyz[3 * j + 1], m.xyz[3 * j + 2] };
             if (move.getToggleState()) // flat sheets flex like a drum skin, and straight chains wave from side to side like a string
             {
-                const float by = (flat ? 1.6f : 0.8f) * bond * std::copysign (std::tanh (0.7f * lifted (u[j])), u[j]);
+                const float by = (flat ? 0.6f : 0.3f) * bond * std::copysign (std::tanh (0.7f * lifted (u[j])), u[j]);
                 if (thin) x[1] += by; else if (flat) x[2] += by; else for (size_t c = 0; c < 3; ++c) x[c] += outward[3 * j + c] * by;
             }
+            if (heat > 0) for (size_t c = 0; c < 3; ++c) x[c] += 0.12f * heat * bond * std::sin (clock * (4 + (float) ((j * 7 + c * 3) % 11) * 0.4f) + (float) ((j * 13 + c * 29) % 63) * 0.1f); // a gentle shiver, each atom its own
             const auto& t = turn; const float X = t[0]*x[0]+t[1]*x[1]+t[2]*x[2], Y = t[3]*x[0]+t[4]*x[1]+t[5]*x[2], Z = t[6]*x[0]+t[7]*x[1]+t[8]*x[2];
             const float near = 3 * size / (3 * size - Z); auto& p = pts[j];
-            p.pos = { c.x + X * scale * near, c.y + Y * scale * near }; p.depth = Z; p.near = near; p.radius = juce::jmax (1.8f, (m.element[j] == 1 ? 0.2f : m.element[j] >= 4 ? 0.4f : 0.3f) * bond * scale * near); // small H, large S and P
+            p.pos = { c.x + X * scale * near, c.y + Y * scale * near }; p.depth = Z; p.radius = juce::jmax (1.8f, (m.element[j] == 1 ? 0.2f : m.element[j] >= 4 ? 0.4f : 0.3f) * bond * scale * near) * (m.heavy.empty() ? 1.f : 1 + m.heavy[j] * (0.25f + 0.45f * swelling)); // small H, large S and P; heavier isotopes swell
             p.fog = juce::jlimit (0.3f, 1.f, 0.7f + 0.35f * Z / size);
         }
     }
@@ -232,14 +229,14 @@ private:
         const auto& m = current(); if (m.id != shown) { project(); repaint(); } // clears the old molecule's vibration
         for (mol::Strike s; queue.pop (s);) if (s.molecule == m.id || s.ends) { vibration.add (m, s); ringing = true; if (! s.ends) follow (m, s); }
         const std::array<float, 6> v { value ("molecule"), value ("strike"), value ("listen"), value ("listenRight"), value ("stereo"), value ("width") };
-        if (ringing || v != seen) { seen = v; repaint(); }
+        if (ringing || v != seen || (value ("temperature") > 0 && (skip = ! skip))) { seen = v; repaint(); }
     }
 
     juce::AudioProcessorValueTreeState& state; StrikeQueue& queue; Finder finder; juce::CriticalSection& lock; 
     uint64_t shown = 0; mol::Vibration vibration; std::vector<float> u; std::vector<Point> pts;
     std::vector<std::pair<float, int>> order; std::array<std::vector<juce::Image>, 6 + 2> balls; // one set per element colour
-    std::array<float, 6> seen {}; std::vector<int> walk; mol::PathFinder way; std::vector<float> outward; float walkDrift = 0, perUnit = 1; double walkStart = 0; bool walkBoth = false; juce::RangedAudioParameter* carried = nullptr;
+    std::array<float, 6> seen {}; std::vector<float> struck; std::tuple<uint64_t, int, float> struckFor {}; std::vector<int> walk; mol::PathFinder way; std::vector<float> outward; float walkDrift = 0; double walkStart = 0; bool walkBoth = false; juce::RangedAudioParameter* carried = nullptr;
     const juce::String hint { "Click an atom to strike there. Drag the rings to move them, or drag anywhere else to turn." };
-    Matrix turn = start(); float zoom = 1, size = 1, bond = 1; bool flat = false, thin = false, ringing = false; juce::Point<float> lastDrag;
+    Matrix turn = start(); float zoom = 1, size = 1, bond = 1; bool flat = false, thin = false, skip = false, ringing = false; juce::Point<float> lastDrag;
     juce::TextButton reset { "Reset view" }; juce::ToggleButton move { "Move atoms" };
 };

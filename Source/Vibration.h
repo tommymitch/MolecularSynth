@@ -11,7 +11,7 @@ struct Strike { uint64_t molecule = 0; /* Molecule::id */ int atom = 0; double f
 class Vibration
 {
 public:
-    static constexpr double lowestHz = 0.45; // a wave takes about half a cycle of this, 1.1 s, to go from end to end
+    static constexpr double lowestHz = 0.8; // a wave takes about half a cycle of this, 0.6 s, to go from end to end
     static double fadeSeconds (double decay) { return 6 * std::pow (std::max (0.02, decay), 0.6); } // to fade by 60 dB. Follows the sound's decay, stretched for short ones, or they would be gone before the wave got anywhere
     void clear() { notes.clear(); }
     void add (const Molecule& m, const Strike& s)
@@ -21,7 +21,7 @@ public:
         Note x; x.start = s.seconds; x.note = s.note; x.bow = lasts (s.settings.excitation); x.end = x.bow ? 1e18 : s.seconds; strikeShares (m, s.atom, s.settings.width, share); strikeModes (m, share, drive);
         // How sharp the bump is: the harder the strike, the narrower. Vibrations much faster than this take no part.
         if (x.bow) x.ripple = finest (m, s.atom, s.settings.excitation == Blow ? ripple / 2 : ripple); // a breath makes broader ripples than a bow
-        const double sharp = x.bow ? sharpness * x.ripple : s.settings.excitation == Noise ? 11 : 5 + 6 * s.settings.hardness, fade = 6.91 / fadeSeconds (s.settings.decay); double sum = 0;
+        const double sharp = x.bow ? sharpness * x.ripple : s.settings.excitation == Noise ? 11 : 5 + 6 * s.settings.hardness, fade = 6.91 / fadeSeconds (s.settings.decay / heatFade (s.settings.temperature)); double sum = 0;
         // First the molecule moving as one, which has no pitch and so no part in the sound. Without it, atoms the wave has yet to reach would not be still.
         x.amp.push_back (1 / m.massTotal); x.speed.push_back (1e-4); x.fade.push_back (fade); sum = 1 / m.massTotal * (double) m.n / m.massTotal;
         for (size_t k = 0; k < (size_t) m.m; ++k)
@@ -33,7 +33,7 @@ public:
         for (auto& a : x.amp) a *= s.velocity / (1.5 * typical + 1e-12);
         if (x.bow) // the bow rocks the atom to and fro, sending out ripple after ripple
         {
-            const double w = x.ripple * 2 * pi * lowestHz, fading = fade / 3; double total = 0, usual = 0; x.release = fade; // fading: how fast ripples weaken on their way, so a longer decay carries them further
+            const double w = x.ripple * 2 * pi * lowestHz, fading = fade * 0.55; double total = 0, usual = 0; x.release = fade; // fading: how fast ripples weaken on their way, so a longer decay carries them further
             for (size_t k = 0; k < x.amp.size(); ++k)
             {
                 const double own = x.speed[k], p = own * own + fading * fading - w * w, q = 2 * fading * w, d = p * p + q * q; x.inStep.push_back (p / d); x.late.push_back (-q / d); x.settle.push_back (fading + 2 * std::max (0.0, 1 - 2 * own / w)); // the slowest vibrations settle sooner, so that the start of the bow leaves no lasting lean
@@ -64,7 +64,7 @@ public:
         for (auto& x : notes) if (x.bow) { bowedNote (x, seconds); spread (x.amp.size(), &x.even); }
         for (auto it = notes.begin(); it != notes.end();)
         {
-            const double t = std::max (0.0, seconds - it->start), fading = std::max (0.0, seconds - it->end), rise = std::min (1.0, t / 0.06); double left = 0;
+            const double t = std::max (0.0, seconds - it->start), fading = std::max (0.0, seconds - it->end), rise = std::min (1.0, t / 0.04); double left = 0;
             if (it->bow) left = std::exp (-it->release * fading);
             else for (size_t k = 0; k < it->amp.size(); ++k)
             {
@@ -77,9 +77,9 @@ public:
         return ! notes.empty();
     }
 private:
-    static constexpr double ripple = 13;       // how much faster the bow rocks than the slowest vibration, at most: about six ripples along the molecule, six a second
+    static constexpr double ripple = 10;       // how much faster the bow rocks than the slowest vibration, at most: about five ripples along the molecule, eight a second
     static constexpr double sharpness = 1.2;   // finest detail in the bow's push, compared with its ripples
-    static constexpr double loss = 0.3;        // per second, at a middling decay of about 1.5 s: ripples keep most of their strength all the way across, but not for ever, or they would pile up into a standing wave
+    static constexpr double loss = 0.5;        // per second, at a middling decay of about 1.5 s: ripples keep most of their strength all the way across, but not for ever, or they would pile up into a standing wave
     // Uneven molecules trap fine ripples near where they start, so this looks for the finest of which enough still gets to the far end. Uses drive.
     double finest (const Molecule& m, int atom, double upTo)
     {

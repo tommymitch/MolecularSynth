@@ -150,11 +150,11 @@ int main (int, char** v)
         Settings s; s.character = 1; s.octaves = -1; S->prepare (sr); const double lower = S->noteOn (base, s, 60, 1); bad += std::abs (lower - 130.8128) > .01;
     }
     // Strike width, harmonic pull and drift: level and tuning at every setting, alone and together
-    for (int m = 0; m < 3; ++m) for (int ex : { Hit, Noise, Bow, Blow }) for (int what = 0; what < 7; ++what)
+    for (int m = 0; m < 3; ++m) for (int ex : { Hit, Noise, Bow, Blow }) for (int what = 0; what < 9; ++what)
     {
-        const float table[7][3] { { .3f, 0, 0 }, { 1, 0, 0 }, { 0, .5f, 0 }, { 0, 1, 0 }, { 0, 0, .3f }, { 0, 0, 1 }, { .5f, .7f, .7f } }; const auto w = voicing (base); Settings s; s.method = m; s.excitation = ex; s.character = 1; s.strike = w.strike; s.listen = w.listen; s.listenRight = w.listenRight; s.hardness = w.hardness; s.decay = 2; s.damping = w.damping; s.width = table[what][0]; s.pull = table[what][1]; s.drift = table[what][2];
+        const float table[9][4] { { .3f, 0, 0, 0 }, { 1, 0, 0, 0 }, { 0, .5f, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, .3f, 0 }, { 0, 0, 1, 0 }, { .5f, .7f, .7f, 0 }, { 0, 0, 0, 1 }, { .5f, .5f, .5f, .7f } }; const auto w = voicing (base); Settings s; s.method = m; s.excitation = ex; s.character = 1; s.strike = w.strike; s.listen = w.listen; s.listenRight = w.listenRight; s.hardness = w.hardness; s.decay = 2; s.damping = w.damping; s.width = table[what][0]; s.pull = table[what][1]; s.drift = table[what][2]; s.temperature = table[what][3];
         S->prepare (sr); std::vector<float> l (48000), r (48000); const double f0 = S->noteOn (base, s, 60, 1); const auto t0 = std::chrono::steady_clock::now(); S->render (l.data(), r.data(), 48000); const double cpu = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * 100, a = top (l, 0, 48000), b = top (r, 0, 48000), t = tune (l, f0, sr);
-        const bool ok = a > .05 && a < 2.5 && b > .05 && b < 2.5 && (what > 3 || k == 0 || ex == Noise || std::abs (t) <= 6); if (! ok || (what == 5 && ex == Hit)) printf ("%s width %.1f pull %.1f drift %.1f %s excitation %d: %.2f %.2f, %+.0fc, cpu %.1f%%\n", ok ? "controls  " : "   CONTROLS BAD", s.width, s.pull, s.drift, ms[m], ex, a, b, t, cpu); bad += ! ok;
+        const bool ok = a > .05 && a < 2.5 && b > .05 && b < 2.5 && ((what > 3 && what != 7) || k == 0 || ex == Noise || std::abs (t) <= 6); if (! ok || (what == 5 && ex == Hit)) printf ("%s width %.1f pull %.1f drift %.1f heat %.1f %s excitation %d: %.2f %.2f, %+.0fc, cpu %.1f%%\n", ok ? "controls  " : "   CONTROLS BAD", s.width, s.pull, s.drift, s.temperature, ms[m], ex, a, b, t, cpu); bad += ! ok;
     }
     { // width: direct springs and resonators agree on a broad strike. Drift: springs and resonators agree while the listeners move
         for (int what = 0; what < 2; ++what) { std::array<std::vector<float>, 2> x; for (int m = 0; m < 2; ++m) { Settings s; s.method = m; s.hardness = 0; s.damping = .3f; s.allowBank = false; (what ? s.drift : s.width) = .6f; s.listenRight = .4f; x[(size_t) m].resize (4800); S->prepare (sr); S->noteOn (base, s, 48, 1); S->render (x[(size_t) m].data(), 4800); }
@@ -163,6 +163,21 @@ int main (int, char** v)
         Settings s; s.pull = 1; s.decay = 3; s.hardness = .8f; s.character = 1; S->prepare (sr); const double f0 = S->noteOn (base, s, 60, 1); std::vector<float> x (48000); S->render (x.data(), 48000); double near = 0, all = 0;
         for (double f = f0 * .3; f < f0 * 10.5; f += f0 / 40) { double re = 0, im = 0; const double w = 2 * pi * f / sr, cs = std::cos (w), sn = std::sin (w); double c = 1, d = 0; for (size_t q = 9600; q < 48000; ++q) { const double h = .5 - .5 * std::cos (2 * pi * (double) (q - 9600) / 38400); re += h * c * x[q]; im += h * d * x[q]; const double t = c * cs - d * sn; d = c * sn + d * cs; c = t; } const double p = re * re + im * im, r = f / f0; all += p; if (std::abs (r - std::round (r)) < .05 && r > .8) near += p; }
         printf ("full pull: energy on the harmonics %.1f%%\n", 100 * near / all); bad += near / all < .98;
+    }
+    { // temperature: zero leaves no trace; heat makes notes fade sooner and overtones stray, the same way every time
+        std::array<std::vector<float>, 4> x; for (size_t q = 0; q < 4; ++q) { Settings s; s.character = 1; s.decay = 2; s.damping = .1f; s.temperature = q < 2 ? 0.f : 1.f; x[q].resize (96000); S->prepare (sr); S->noteOn (base, s, 60, 1); S->render (x[q].data(), 96000); }
+        auto power = [] (const std::vector<float>& y, size_t a, size_t b) { double e = 0; for (size_t q = a; q < b; ++q) e += y[q] * y[q]; return e; }; const double cold = power (x[0], 72000, 96000) / power (x[0], 0, 12000), hot = power (x[2], 72000, 96000) / power (x[2], 0, 12000);
+        const bool ok = x[0] == x[1] && x[2] == x[3] && hot < cold * .2; printf ("temperature: left after 1.5 s, cold %.4f, hot %.6f%s\n", cold, hot, ok ? "" : "  BAD"); bad += ! ok;
+        Settings s; s.character = 1; s.decay = 8; s.damping = 0; s.temperature = 1; S->prepare (sr); const double f0 = S->noteOn (base, s, 60, 1); std::vector<float> y (192000); S->render (y.data(), 192000); double peak = 0; for (float z : y) peak = std::isfinite (z) ? std::max (peak, (double) std::abs (z)) : 1e9; const double t = tune (y, f0, sr); if (peak > 2.5 || (k != 0 && std::abs (t) > 8)) { ++bad; printf ("   TEMPERATURE pitch %+.0fc peak %.2f  BAD\n", t, peak); }
+    }
+    { // isotopes: the first half is real chemistry, so only a little changes unless there is hydrogen; the second half is plain to hear. Always playable and in tune
+        auto shift = [&] (const Molecule& f) { double worst = 0; for (size_t q = 1; q < (size_t) std::min (12, base.m); ++q) worst = std::max (worst, std::abs (600 * std::log2 ((double) f.lam[q] / f.lam[0] / ((double) base.lam[q] / base.lam[0])))); return worst; };
+        std::array<double, 2> cents {}; bool ok = true; double took = 0; for (size_t q = 0; q < 2; ++q)
+        {
+            const auto t0 = std::chrono::steady_clock::now(); const auto f = refold (base, 1, q ? 1.f : .5f); took = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count(); cents[q] = shift (*f); int swapped = 0; for (float h : f->heavy) swapped += h > .5f; ok &= swapped > 0 && f->massTotal > base.massTotal;
+            for (int m = 0; m < 3; ++m) { Settings s; s.method = m; s.decay = 2; S->prepare (sr); const double f0 = S->noteOn (*f, s, 60, 1); std::vector<float> x (48000); S->render (x.data(), 48000); const double p = top (x, 0, 48000), t = tune (x, f0, sr); if (p < .02 || p > 2 || (std::abs (t) > 6 && f->lam[1] / f->lam[0] > 1.06f)) { ok = false; printf ("   ISOTOPE %s peak %.2f %+.0fc\n", ms[m], p, t); } }
+        }
+        ok &= cents[1] > 20; printf ("isotope: overtones shift by up to %.0f cents half way, %.0f at full (%.2f s)%s\n", cents[0], cents[1], took, ok ? "" : "  BAD"); bad += ! ok;
     }
     if (base.folds())
     {
