@@ -307,6 +307,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.fillAll (look::ink); g.setColour (look::panel); g.fillRect (panel); g.setColour (look::line); g.fillRect (panel.withHeight (1));
+        if (logo != nullptr) logo->drawWithin (g, juce::Rectangle<int> (getWidth() - 16 - 100, 51, 100, 17).toFloat(), juce::RectanglePlacement::xRight, 0.55f);
         const char* names[] { "Excite", "Molecule", "Ring", "Listen" }; const juce::Colour colours[] { look::excite, look::molecule, look::ringing, look::listen };
         for (size_t k = 0; k < 4; ++k)
         {
@@ -341,6 +342,7 @@ private:
     }
     look::Style style; Processor& proc; std::unique_ptr<juce::FileChooser> chooser; juce::TooltipWindow tips { this, 600 };
     using Slide = juce::AudioProcessorValueTreeState::SliderAttachment; using Button = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    std::unique_ptr<juce::Drawable> logo = juce::Drawable::createFromImageData (BinaryData::micalabwhite_svg, BinaryData::micalabwhite_svgSize); // Mica Lab
     MoleculeView view; look::Keys keys; juce::ComboBox molecule; look::Choice method, excitation; juce::Label caption; juce::TextButton load { "Load file" }, back { "<" }, next { ">" }; juce::ToggleButton real { "Real atoms" }, sizes { "Size tuning" }, stereo { "Stereo" };
     std::array<juce::Slider, 10> knobs; std::array<juce::Label, 10> labels; std::array<juce::Rectangle<int>, 4> groups; juce::Rectangle<int> panel; bool started = false;
     std::unique_ptr<juce::ParameterAttachment> moleculeLink; std::unique_ptr<Button> realLink, stereoLink, sizeLink; std::array<std::unique_ptr<Slide>, 10> links;
