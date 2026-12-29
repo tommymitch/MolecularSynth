@@ -45,5 +45,14 @@ One instrument, three ways of sounding the same molecule (`Source/Engine.h`): re
 - Tests: `Tests/engine_test.cpp` (tuning, stability, level, CPU), `Tests/loader_test.cpp` (PDB files) and the `plugin_test` target.
 
 ## Credits
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/logos/mica-lab-white.svg"><img src="docs/logos/mica-lab-black.svg" alt="Mica Lab" height="48"></picture>
+
 The original prototypes were made by Harri Renney, using mass-spring (finite difference) and waveguide methods to turn
 molecular structures into playable physical models. This version is a new implementation that builds on that work.
+
+## Funding
+Supported by UK Research and Innovation (UKRI), and by an APEX award, reference `APX\R1\180118`, from the British Academy, the Royal Academy of Engineering and the Royal Society, with generous support from the Leverhulme Trust.
+
+<img src="docs/logos/ukri.png" alt="UK Research and Innovation" height="80">
+
+<img src="docs/logos/british-academy.png" alt="The British Academy" height="80"> <img src="docs/logos/royal-academy-of-engineering.png" alt="Royal Academy of Engineering" height="80"> <img src="docs/logos/royal-society.png" alt="The Royal Society" height="80"> <img src="docs/logos/leverhulme-trust.png" alt="Leverhulme Trust" height="80">
