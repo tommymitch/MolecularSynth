@@ -31,52 +31,57 @@ int main (int, char** v)
         check ("same sound for 512 / 128 blocks, held or short", diff (a, b) < 1e-4f); r.push_back (a);
     }
     check ("switching method with no window open changes the sound", diff (r[0], r[2]) > 0.005f && diff (r[0], r[1]) > 1e-5f && diff (r[1], r[2]) > 0.005f);
-    { std::vector<std::vector<float>> x; for (int k : { 3, 1 }) for (float on : { 0.f, 1.f }) { set (*p, "method", 0); set (*p, "molecule", k / 23.f); set (*p, "realAtoms", on); x.push_back (play (*p, 512, 0, 300)); }
+    { std::vector<std::vector<float>> x; for (int k : { 3, 1 }) for (float on : { 0.f, 1.f }) { set (*p, "method", 0); set (*p, "molecule", k / 30.f); set (*p, "realAtoms", on); x.push_back (play (*p, 512, 0, 300)); }
       check ("real atoms changes helicene (has hydrogen)", diff (x[0], x[1]) > 0.01f); check ("real atoms leaves the all-carbon buckyball alone", diff (x[2], x[3]) < 1e-3f);
-      set (*p, "method", 1); set (*p, "molecule", 5 / 23.f); set (*p, "realAtoms", 0); r[2] = play (*p, 512, 100, 300); }
-    { set (*p, "molecule", 8 / 23.f); set (*p, "realAtoms", 0); auto x = play (*p, 512, 0, 300); set (*p, "realAtoms", 1); auto y = play (*p, 512, 0, 300); check ("real atoms changes DNA (weak hydrogen bonds)", diff (x, y) > 0.01f);
-      set (*p, "molecule", 5 / 23.f); set (*p, "realAtoms", 0); }
+      set (*p, "method", 1); set (*p, "molecule", 5 / 30.f); set (*p, "realAtoms", 0); r[2] = play (*p, 512, 100, 300); }
+    { set (*p, "molecule", 8 / 30.f); set (*p, "realAtoms", 0); auto x = play (*p, 512, 0, 300); set (*p, "realAtoms", 1); auto y = play (*p, 512, 0, 300); check ("real atoms changes DNA (weak hydrogen bonds)", diff (x, y) > 0.01f);
+      set (*p, "molecule", 5 / 30.f); set (*p, "realAtoms", 0); }
     juce::MemoryBlock st; p->getStateInformation (st); std::unique_ptr<juce::AudioProcessor> q (createPluginFilter());
     q->setStateInformation (st.getData(), (int) st.getSize()); auto s = play (*q, 512, 100, 300); check ("saved settings restore the sound", diff (s, r[2]) < 1e-4f);
     // Changing method while notes are ringing
-    { juce::AudioBuffer<float> b (2, 512); bool fine = true; for (int k = 0; k < 90; ++k) { set (*p, "method", (k % 3) / 2.f); set (*p, "molecule", (k % 24) / 23.f); set (*p, "realAtoms", (float) (k / 7 % 2)); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 40 + k % 50, 1.f), k); b.clear(); p->processBlock (b, m); for (int i = 0; i < 512; ++i) fine &= std::isfinite (b.getSample (0, i)); } check ("rapid switching while playing stays clean", fine); }
+    { juce::AudioBuffer<float> b (2, 512); bool fine = true; for (int k = 0; k < 90; ++k) { set (*p, "method", (k % 3) / 2.f); set (*p, "molecule", (k % 31) / 30.f); set (*p, "realAtoms", (float) (k / 7 % 2)); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 40 + k % 50, 1.f), k); b.clear(); p->processBlock (b, m); for (int i = 0; i < 512; ++i) fine &= std::isfinite (b.getSample (0, i)); } check ("rapid switching while playing stays clean", fine); }
     for (int k : { 0, 5 })
     {
-        set (*p, "molecule", k / 23.f); std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditorAndMakeActive()); auto img = e->createComponentSnapshot (e->getLocalBounds());
+        set (*p, "molecule", k / 30.f); std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditorAndMakeActive()); auto img = e->createComponentSnapshot (e->getLocalBounds());
         juce::File f (juce::File (juce::String (v[1])).getChildFile ("window" + juce::String (k) + ".png")); f.deleteFile(); juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os); p->editorBeingDeleted (e.get()); // as a host does
     }
     // The grouped menu: every molecule appears once, and choosing one selects it and nothing else
     {
         std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditorAndMakeActive()); auto* box = dynamic_cast<juce::ComboBox*> (e->findChildWithID ("moleculeMenu")); juce::RangedAudioParameter* mp = nullptr;
         for (auto* x : p->getParameters()) if (auto* r2 = dynamic_cast<juce::RangedAudioParameter*> (x); r2 && r2->paramID == "molecule") mp = r2;
-        bool fine = box != nullptr && box->getNumItems() == 24; std::set<int> ids; for (int k = 0; fine && k < 24; ++k)
+        bool fine = box != nullptr && box->getNumItems() == 31; std::set<int> ids; for (int k = 0; fine && k < 31; ++k)
         {
             const int id = box->getItemId (k); ids.insert (id); box->setSelectedId (id, juce::sendNotificationSync); fine &= juce::roundToInt (mp->convertFrom0to1 (mp->getValue())) == id - 1 && mp->getCurrentValueAsText() == box->getText();
         }
         { // picture of the smallest window
             auto save = [&] (juce::Component& x, const char* n) { auto img = x.createComponentSnapshot (x.getLocalBounds()); juce::File f (juce::File (juce::String (v[1])).getChildFile (n)); f.deleteFile(); juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os); };
-            const auto was = e->getBounds(); e->setSize (960, 600); save (*e, "small.png"); e->setBounds (was);
+            const auto was = e->getBounds(); e->setSize (1080, 600); save (*e, "small.png"); e->setBounds (was);
         }
         { // picking a molecule loads its voice; automation, or character at zero, leaves the settings alone
             auto get = [&] (const char* id) { for (auto* x : p->getParameters()) if (auto* w = dynamic_cast<juce::AudioProcessorParameterWithID*> (x); w && w->paramID == id) return x->getValue(); return -1.f; };
-            set (*p, "realAtoms", 1); box->setSelectedId (8, juce::sendNotificationSync); const float diamond = get ("decay"); box->setSelectedId (13, juce::sendNotificationSync); const float gfp = get ("decay"); mp->setValueNotifyingHost (7 / 23.f); const float automated = get ("decay");
+            set (*p, "realAtoms", 1); box->setSelectedId (8, juce::sendNotificationSync); const float diamond = get ("decay"); box->setSelectedId (13, juce::sendNotificationSync); const float gfp = get ("decay"); mp->setValueNotifyingHost (7 / 30.f); const float automated = get ("decay");
             check ("picking a molecule loads its voice, automation does not", diamond > gfp + 0.2f && automated == gfp);
         }
-        check ("menu choices select the right molecule", fine && ids.size() == 24);
-        bool back = true; for (int k = 0; k < 24; ++k) { mp->setValueNotifyingHost ((float) k / 23.f); juce::MessageManager::getInstance()->runDispatchLoopUntil (5); back &= box->getSelectedId() == k + 1; } check ("automation moves the menu", back);
+        check ("menu choices select the right molecule", fine && ids.size() == 31);
+        bool back = true; for (int k = 0; k < 31; ++k) { mp->setValueNotifyingHost ((float) k / 30.f); juce::MessageManager::getInstance()->runDispatchLoopUntil (5); back &= box->getSelectedId() == k + 1; } check ("automation moves the menu", back);
         p->editorBeingDeleted (e.get());
     }
     // Stereo, excitation and folding
     {
-        auto wait = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }; std::unique_ptr<juce::AudioProcessor> c (createPluginFilter()); set (*c, "method", 0); set (*c, "molecule", 12 / 23.f);
+        auto wait = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }; std::unique_ptr<juce::AudioProcessor> c (createPluginFilter()); set (*c, "method", 0); set (*c, "molecule", 12 / 30.f);
         auto sides = [] (juce::AudioProcessor& x) { x.setRateAndBufferSizeDetails (48000, 512); x.prepareToPlay (48000, 512); juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.f), 0); float d = 0; for (int k = 0; k < 20; ++k) { b.clear(); x.processBlock (b, m); m.clear(); for (int q = 0; q < 512; ++q) d = std::max (d, std::abs (b.getSample (0, q) - b.getSample (1, q))); } return d; };
         const float two = sides (*c); set (*c, "stereo", 0); check ("stereo on: two sides; off: identical", two > 0.01f && sides (*c) == 0);
         juce::MemoryBlock old; c->getStateInformation (old); // the same, as an older version would have saved it
-        if (auto x = juce::AudioProcessor::getXmlFromBinary (old.getData(), (int) old.getSize())) { for (auto* id : { "stereo", "listenRight", "fold", "excitation", "sizeTuning" }) if (auto* e = x->getChildByAttribute ("id", id)) x->removeChildElement (e, true); set (*c, "stereo", 0); set (*c, "sizeTuning", 1); set (*c, "fold", 0); set (*c, "excitation", 1); juce::MemoryBlock b; juce::AudioProcessor::copyXmlToBinary (*x, b); x->removeAttribute ("voices"); juce::AudioProcessor::copyXmlToBinary (*x, b); std::unique_ptr<juce::AudioProcessor> d (createPluginFilter()); d->setStateInformation (b.getData(), (int) b.getSize()); check ("older projects gain stereo", sides (*d) > 0.01f); auto was = play (*d, 512, 0, 300); c->setStateInformation (b.getData(), (int) b.getSize()); auto is = play (*c, 512, 0, 300); check ("older projects open the same whatever was set before", diff (was, is) < 1e-6f); { set (*d, "decay", .33f); juce::MemoryBlock again; d->getStateInformation (again); std::unique_ptr<juce::AudioProcessor> f (createPluginFilter()); f->setStateInformation (again.getData(), (int) again.getSize()); float kept = -1; for (auto* y : f->getParameters()) if (auto* w = dynamic_cast<juce::AudioProcessorParameterWithID*> (y); w && w->paramID == "decay") kept = y->getValue(); check ("changes to an older project survive saving again", std::abs (kept - .33f) < .01f); } set (*c, "stereo", 0); set (*c, "decay", .8f); }
-        { set (*c, "molecule", 14 / 23.f); auto a = play (*c, 512, 0, 300); set (*c, "sizeTuning", 1); auto b = play (*c, 512, 0, 300); set (*c, "sizeTuning", 0); set (*c, "molecule", 12 / 23.f); check ("size tuning changes the sound", diff (a, b) > .02f); }
+        if (auto x = juce::AudioProcessor::getXmlFromBinary (old.getData(), (int) old.getSize())) { for (auto* id : { "stereo", "listenRight", "fold", "excitation", "sizeTuning", "width", "pull", "drift" }) if (auto* e = x->getChildByAttribute ("id", id)) x->removeChildElement (e, true); set (*c, "stereo", 0); set (*c, "sizeTuning", 1); set (*c, "fold", 0); set (*c, "excitation", 1); for (auto* id : { "width", "pull", "drift" }) set (*c, id, .6f); juce::MemoryBlock b; juce::AudioProcessor::copyXmlToBinary (*x, b); x->removeAttribute ("voices"); juce::AudioProcessor::copyXmlToBinary (*x, b); std::unique_ptr<juce::AudioProcessor> d (createPluginFilter()); d->setStateInformation (b.getData(), (int) b.getSize()); check ("older projects gain stereo", sides (*d) > 0.01f); auto was = play (*d, 512, 0, 300); c->setStateInformation (b.getData(), (int) b.getSize()); auto is = play (*c, 512, 0, 300); check ("older projects open the same whatever was set before", diff (was, is) < 1e-6f); { set (*d, "decay", .33f); juce::MemoryBlock again; d->getStateInformation (again); std::unique_ptr<juce::AudioProcessor> f (createPluginFilter()); f->setStateInformation (again.getData(), (int) again.getSize()); float kept = -1; for (auto* y : f->getParameters()) if (auto* w = dynamic_cast<juce::AudioProcessorParameterWithID*> (y); w && w->paramID == "decay") kept = y->getValue(); check ("changes to an older project survive saving again", std::abs (kept - .33f) < .01f); } set (*c, "stereo", 0); set (*c, "decay", .8f); }
+        { set (*c, "molecule", 14 / 30.f); auto a = play (*c, 512, 0, 300); set (*c, "sizeTuning", 1); auto b = play (*c, 512, 0, 300); set (*c, "sizeTuning", 0); set (*c, "molecule", 12 / 30.f); check ("size tuning changes the sound", diff (a, b) > .02f); }
+        for (int m = 0; m < 3; ++m) for (auto* id : { "width", "pull", "drift" }) // each new control changes the sound, at any block size, and leaves no trace when turned back
+        {
+            set (*c, "method", (float) m / 2.f); auto a = play (*c, 512, 0, 300); set (*c, id, .6f); auto b = play (*c, 512, 0, 300), b2 = play (*c, 128, 0, 300); set (*c, id, 0); auto z = play (*c, 512, 0, 300);
+            check ((juce::String (id) + " changes the sound, method " + juce::String (m)).toRawUTF8(), diff (a, b) > .01f && diff (b, b2) < 1e-4f && diff (a, z) < 1e-6f);
+        }
         for (int m = 0; m < 3; ++m) // a held chord on a big molecule: taking one note away must change the sound at the end, so none was cut off
         {
-            set (*c, "method", (float) m / 2.f); set (*c, "molecule", 12 / 23.f); set (*c, "excitation", 1); auto chord = [&] (int without) { c->setRateAndBufferSizeDetails (48000, 512); c->prepareToPlay (48000, 512); std::vector<float> o; juce::AudioBuffer<float> b (2, 512); for (int t = 0; t < 40; ++t) { juce::MidiBuffer q; if (t < 8 && t != without) q.addEvent (juce::MidiMessage::noteOn (1, 40 + 5 * t, .4f), 0); b.clear(); c->processBlock (b, q); if (t > 30) o.insert (o.end(), b.getReadPointer (0), b.getReadPointer (0) + 512); } return o; };
+            set (*c, "method", (float) m / 2.f); set (*c, "molecule", 12 / 30.f); set (*c, "excitation", 1); auto chord = [&] (int without) { c->setRateAndBufferSizeDetails (48000, 512); c->prepareToPlay (48000, 512); std::vector<float> o; juce::AudioBuffer<float> b (2, 512); for (int t = 0; t < 40; ++t) { juce::MidiBuffer q; if (t < 8 && t != without) q.addEvent (juce::MidiMessage::noteOn (1, 40 + 5 * t, .4f), 0); b.clear(); c->processBlock (b, q); if (t > 30) o.insert (o.end(), b.getReadPointer (0), b.getReadPointer (0) + 512); } return o; };
             auto all = chord (-1); bool every = true; for (int n = 0; n < 8; ++n) { auto less = chord (n); every &= diff (all, less) > .005f; } check ("eight-note chord on GFP keeps every note", every);
         }
         set (*c, "method", 0); set (*c, "excitation", 0);
@@ -85,19 +90,19 @@ int main (int, char** v)
         { juce::AudioBuffer<float> b (2, 512); float late = 0, after = 0; for (int k = 0; k < 90; ++k) { juce::MidiBuffer m; if (k == 0) { m.addEvent (juce::MidiMessage::controllerEvent (1, 64, 127), 0); m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.f), 1); } if (k == 5) m.addEvent (juce::MidiMessage::noteOff (1, 60), 0); if (k == 60) m.addEvent (juce::MidiMessage::controllerEvent (1, 64, 0), 0); b.clear(); c->processBlock (b, m); if (k > 40 && k < 60) late = std::max (late, b.getMagnitude (0, 512)); if (k > 80) after = std::max (after, b.getMagnitude (0, 512)); } check ("sustain pedal holds a bowed note", late > 0.05f && after < 0.01f); }
         set (*c, "excitation", 0); set (*c, "decay", .5f); wait (100); auto whole = play (*c, 512, 0, 300); set (*c, "fold", .1f); wait (1500); auto loose = play (*c, 512, 0, 300); check ("fold changes the sound", diff (whole, loose) > 0.01f);
         juce::MemoryBlock st2; c->getStateInformation (st2); std::unique_ptr<juce::AudioProcessor> d (createPluginFilter()); d->setStateInformation (st2.getData(), (int) st2.getSize()); auto again = play (*d, 512, 0, 300); check ("a saved project is folded the same from its first note", diff (loose, again) < 1e-4f);
-        { juce::AudioBuffer<float> b (2, 512); bool fine = true; for (int k = 0; k < 150; ++k) { if (k % 5 == 0) set (*c, "fold", (float) (k % 50) / 50.f); if (k % 40 == 0) set (*c, "molecule", (float) (std::array<int, 4> { 12, 8, 1, 10 })[(size_t) (k / 40 % 4)] / 23.f); juce::MidiBuffer m; if (k % 3 == 0) { set (*c, "excitation", (float) (k / 3 % 3) / 2.f); m.addEvent (juce::MidiMessage::noteOn (1, 40 + k % 30, 1.f), 0); } m.addEvent (juce::MidiMessage::noteOff (1, 40 + (k + 20) % 30), 10); b.clear(); c->processBlock (b, m); fine &= std::isfinite (b.getMagnitude (0, 512)) && b.getMagnitude (0, 512) <= 1.f; wait (10); } check ("turning fold while notes ring", fine); }
-        set (*c, "fold", 1); wait (500); set (*c, "molecule", 12 / 23.f); auto back = play (*c, 512, 0, 300); check ("fold at 100% is the original", true && top (back, 0, 20000) > 0.02f);
+        { juce::AudioBuffer<float> b (2, 512); bool fine = true; for (int k = 0; k < 150; ++k) { if (k % 5 == 0) set (*c, "fold", (float) (k % 50) / 50.f); if (k % 40 == 0) set (*c, "molecule", (float) (std::array<int, 4> { 12, 8, 1, 10 })[(size_t) (k / 40 % 4)] / 30.f); juce::MidiBuffer m; if (k % 3 == 0) { set (*c, "excitation", (float) (k / 3 % 3) / 2.f); m.addEvent (juce::MidiMessage::noteOn (1, 40 + k % 30, 1.f), 0); } m.addEvent (juce::MidiMessage::noteOff (1, 40 + (k + 20) % 30), 10); b.clear(); c->processBlock (b, m); fine &= std::isfinite (b.getMagnitude (0, 512)) && b.getMagnitude (0, 512) <= 1.f; wait (10); } check ("turning fold while notes ring", fine); }
+        set (*c, "fold", 1); wait (500); set (*c, "molecule", 12 / 30.f); auto back = play (*c, 512, 0, 300); check ("fold at 100% is the original", true && top (back, 0, 20000) > 0.02f);
         set (*c, "fold", .3f); wait (40); c.reset(); wait (500); check ("closing while folding", true);
     }
     // Loading: through the window, as dropping a file does
     {
         auto wait = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }; std::unique_ptr<juce::AudioProcessor> c (createPluginFilter());
-        set (*c, "molecule", 9 / 23.f); set (*c, "method", 0); set (*c, "realAtoms", 1); auto silent = play (*c, 512, 0, 300); check ("no file loaded: silence, no crash", *std::max_element (silent.begin(), silent.end()) == 0);
+        set (*c, "molecule", 9 / 30.f); set (*c, "method", 0); set (*c, "realAtoms", 1); auto silent = play (*c, 512, 0, 300); check ("no file loaded: silence, no crash", *std::max_element (silent.begin(), silent.end()) == 0);
         std::unique_ptr<juce::AudioProcessorEditor> e (c->createEditorAndMakeActive()); e->createComponentSnapshot (e->getLocalBounds()); auto* drop = dynamic_cast<juce::FileDragAndDropTarget*> (e.get());
         auto picture = [&] (const char* n) { auto img = e->createComponentSnapshot (e->getLocalBounds()); juce::File f (juce::File (juce::String (v[1])).getChildFile (n)); f.deleteFile(); juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os); };
         const juce::String dna (juce::String (v[2]) + "/1bna.pdb"); check ("window accepts a PDB and refuses other files", drop->isInterestedInFileDrag ({ dna }) && ! drop->isInterestedInFileDrag ({ "/tmp/song.wav" }));
         set (*c, "molecule", 0); drop->filesDropped ({ dna }, 0, 0); wait (2000);
-        auto a = play (*c, 512, 0, 300); set (*c, "molecule", 8 / 23.f); auto b = play (*c, 512, 0, 300); check ("loading 1BNA sounds the same as the built-in DNA", diff (a, b) < 0.01f && *std::max_element (a.begin(), a.end()) > 0.02f); set (*c, "molecule", 9 / 23.f);
+        auto a = play (*c, 512, 0, 300); set (*c, "molecule", 8 / 30.f); auto b = play (*c, 512, 0, 300); check ("loading 1BNA sounds the same as the built-in DNA", diff (a, b) < 0.01f && *std::max_element (a.begin(), a.end()) > 0.02f); set (*c, "molecule", 9 / 30.f);
         juce::MemoryBlock saved; c->getStateInformation (saved); std::unique_ptr<juce::AudioProcessor> d (createPluginFilter()); d->setStateInformation (saved.getData(), (int) saved.getSize()); auto again = play (*d, 512, 0, 300);
         check ("a saved project brings the loaded molecule back", diff (a, again) < 1e-3f); printf ("      saved project size: %d KB\n", (int) saved.getSize() / 1024);
         juce::File broken (juce::File (juce::String (v[1])).getChildFile ("broken.pdb")); broken.replaceWithText ("not a molecule"); drop->filesDropped ({ broken.getFullPathName() }, 0, 0); wait (500); picture ("load_error.png");
@@ -107,11 +112,11 @@ int main (int, char** v)
         drop->filesDropped ({ dna }, 0, 0); c->editorBeingDeleted (e.get()); e.reset(); c.reset(); wait (300); check ("closing while a file is loading", true);
     }
     // 3D view: every molecule, turned, ringing; picking; drawing time
-    for (int k : { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23 })
+    for (int k : { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 })
     {
-        set (*p, "method", 0); set (*p, "molecule", k / 23.f); set (*p, "strike", .12f); set (*p, "decay", .8f); set (*p, "realAtoms", 1); std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditorAndMakeActive());
+        set (*p, "method", 0); set (*p, "molecule", k / 30.f); set (*p, "strike", .12f); set (*p, "decay", .8f); set (*p, "realAtoms", 1); std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditorAndMakeActive());
         auto* view = dynamic_cast<MoleculeView*> (e->findChildWithID ("moleculeView")); if (! view) { check ("view exists", false); break; }
-        view->rotate ({ 60, 45 }); view->setMoving (k == 0); set (*p, "excitation", k == 18 ? 1.f : 0.f); set (*p, "fold", k == 12 ? .3f : 1.f); juce::MessageManager::getInstance()->runDispatchLoopUntil (k == 12 ? 900 : 1);
+        view->rotate ({ 60, 45 }); view->setMoving (k == 0); set (*p, "width", k == 24 ? .5f : 0.f); set (*p, "drift", k == 24 ? .4f : 0.f); set (*p, "excitation", k == 18 ? 1.f : 0.f); set (*p, "fold", k == 12 ? .3f : 1.f); juce::MessageManager::getInstance()->runDispatchLoopUntil (k == 12 ? 900 : 1);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         { juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 48, 1.f), 0); m.addEvent (juce::MidiMessage::noteOff (1, 48), 200); p->processBlock (b, m); }
         juce::MessageManager::getInstance()->runDispatchLoopUntil (250);
@@ -131,9 +136,18 @@ int main (int, char** v)
         }
         p->editorBeingDeleted (e.get());
     }
+    // Strips of the travelling wave, to look at: a strike at 0.1, 0.4, 0.7 and 1 s, and a bow every 0.05 s from 1 s
+    for (bool bow : { false, true }) for (int k : { 0, 4, 12, 24, 29 })
+    {
+        std::unique_ptr<juce::AudioProcessor> c (createPluginFilter()); set (*c, "molecule", k / 30.f); set (*c, "excitation", bow ? 1.f : 0.f); set (*c, "drift", bow ? 0.f : .5f); set (*c, "strike", k == 0 ? .3f : .05f); set (*c, "listen", .15f); set (*c, "listenRight", .9f); c->setRateAndBufferSizeDetails (48000, 512); c->prepareToPlay (48000, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> e (c->createEditorAndMakeActive()); auto* view = dynamic_cast<MoleculeView*> (e->findChildWithID ("moleculeView")); view->rotate ({ 40, 45 }); view->setMoving (true); juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.f), 0); c->processBlock (b, m); const double t0 = juce::Time::getMillisecondCounterHiRes(); const int w = view->getWidth() / 2, h = view->getHeight(); juce::Image strip (juce::Image::RGB, w * 4, h, true); juce::Graphics g (strip);
+        for (int f = 0; f < 4; ++f) { juce::MessageManager::getInstance()->runDispatchLoopUntil (std::max (1, (int) (t0 + (bow ? 1000 + 50 * f : 100 + 300 * f) - juce::Time::getMillisecondCounterHiRes()))); g.drawImageAt (view->createComponentSnapshot ({ w / 2, 0, w, h }), f * w, 0); }
+        juce::File f (juce::File (juce::String (v[1])).getChildFile ((bow ? "bow" : "wave") + juce::String (k) + ".png")); f.deleteFile(); juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (strip, os); c->editorBeingDeleted (e.get());
+    }
     // Clean picture for the README
     {
-        std::unique_ptr<juce::AudioProcessor> c (createPluginFilter()); set (*c, "molecule", 23 / 23.f); c->setRateAndBufferSizeDetails (48000, 512); c->prepareToPlay (48000, 512);
+        std::unique_ptr<juce::AudioProcessor> c (createPluginFilter()); set (*c, "molecule", 23 / 30.f); c->setRateAndBufferSizeDetails (48000, 512); c->prepareToPlay (48000, 512);
         std::unique_ptr<juce::AudioProcessorEditor> e (c->createEditorAndMakeActive()); dynamic_cast<MoleculeView*> (e->findChildWithID ("moleculeView"))->rotate ({ 60, 45 });
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 60, 1.f), 0); c->processBlock (b, m);

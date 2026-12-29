@@ -80,6 +80,9 @@ struct Settings
     float character = 0;
     bool allowBank = true;                // false: always simulate directly, whatever it costs (for tests)
     int octaves = 0;                      // shifts the note, for tuning by size
+    float width = 0;                      // 0: strike one atom .. 1: a broad mallet that pushes a whole region at once
+    float pull = 0;                       // 0: the molecule's own overtones .. 1: each moved onto the nearest true harmonic
+    float drift = 0;                      // 0: listen from fixed points .. 1: the listening points swap places and back four times a second
 };
 
 // Shared by the sound and the picture.
@@ -94,6 +97,46 @@ inline std::array<double, 2> bowed (double w, double wh, double s)
 {
     const double re = 4 * (std::pow (std::sin (w / 2), 2) - std::pow (std::sin (wh / 2), 2)), im = 2 * s * std::sin (wh), d = re * re + im * im + 1e-30; return { re / d, -im / d };
 }
+// Width: every atom near the struck one takes a share of the push, falling off with distance through space. The shares add up to 1.
+inline float strikeReach (float width) { return 0.45f * width; } // the molecule's own radius is 1
+inline void strikeShares (const Molecule& m, int atom, float width, std::vector<float>& share)
+{
+    share.assign ((size_t) m.n, 0.f); share[(size_t) atom] = 1; const float reach = strikeReach (width); if (reach < 0.001f) return;
+    const float* at = &m.xyz[3 * (size_t) atom]; float sum = 0;
+    for (size_t j = 0; j < (size_t) m.n; ++j) { float d2 = 0; for (size_t c = 0; c < 3; ++c) { const float d = m.xyz[3 * j + c] - at[c]; d2 += d * d; } const float x = std::exp (-0.5f * d2 / (reach * reach)); share[j] = x > 0.01f ? x : 0.f; sum += share[j]; }
+    for (float& x : share) x /= sum;
+}
+// How strongly such a push drives each vibration.
+inline void strikeModes (const Molecule& m, const std::vector<float>& share, std::vector<float>& drive)
+{
+    const auto mm = (size_t) m.m; drive.assign (mm, 0.f); float* __restrict to = drive.data();
+    for (size_t j = 0; j < (size_t) m.n; ++j) if (const float x = share[j]; x > 0) { const float* v = m.V.data() + j * mm; for (size_t k = 0; k < mm; ++k) to[k] += x * v[k]; }
+}
+inline double pulled (double ratio, double pull) { return pull <= 0 ? ratio : ratio * std::pow (std::max (1.0, std::round (ratio)) / ratio, pull); } // ratio: overtone / lowest
+// Drift: the listeners walk along the bonds between their two points, by the shortest way. A sheet has many equally short ways, so of
+// those this takes the one that keeps closest to a straight line. Makes no allocations once reserved.
+struct PathFinder
+{
+    std::vector<int> path, next, hops, queue; std::vector<float> cost;
+    void reserve (size_t n) { for (auto* v : { &path, &next, &hops, &queue }) v->reserve (n); cost.reserve (n); }
+    void find (const Molecule& m, int a, int b)
+    {
+        const auto n = (size_t) m.n; next.assign (n, -1); hops.assign (n, -1); cost.assign (n, 0.f); queue.clear(); path.clear(); const float *A = &m.xyz[3 * (size_t) a], *B = &m.xyz[3 * (size_t) b]; float along[3], len2 = 1e-12f; for (size_t c = 0; c < 3; ++c) { along[c] = B[c] - A[c]; len2 += along[c] * along[c]; }
+        auto astray = [&] (int j) { const float* x = &m.xyz[3 * (size_t) j]; float t = 0, d2 = 0; for (size_t c = 0; c < 3; ++c) t += (x[c] - A[c]) * along[c]; t = std::clamp (t / len2, 0.f, 1.f); for (size_t c = 0; c < 3; ++c) { const float d = x[c] - A[c] - t * along[c]; d2 += d * d; } return d2; };
+        queue.push_back (b); hops[(size_t) b] = 0; // searched from the far end, so that it reads off forwards
+        for (size_t q = 0; q < queue.size(); ++q) // atoms come up in order of distance, so each one's best way on is settled before it is used
+        {
+            const int i = queue[q]; const auto here = (size_t) i; if (i == a) break; const float so = cost[here] + astray (i);
+            for (int e = m.first[here]; e < m.first[here + 1]; ++e)
+            {
+                const int j = m.dst[(size_t) e]; const auto to = (size_t) j; const bool fresh = hops[to] < 0; if (fresh) { hops[to] = hops[here] + 1; queue.push_back (j); }
+                if (fresh || (hops[to] == hops[here] + 1 && so < cost[to])) { cost[to] = so; next[to] = i; }
+            }
+        }
+        path.push_back (a); while (path.back() != b && next[(size_t) path.back()] >= 0) path.push_back (next[(size_t) path.back()]);
+    }
+};
+inline double driftPosition (float drift, double seconds) { return 0.5 - 0.5 * std::cos (2 * pi * 4 * drift * drift * seconds); } // how far along the path, 0..1
 inline double fadeRate (const Settings& s, double r2) { return 6.91 / std::max (0.02f, s.decay) * (1 + s.damping * s.damping * (r2 - 1)); } // r2 = (mode / lowest mode)^2
 
 class Voice
@@ -103,6 +146,8 @@ public:
     {
         for (auto* v : { &a, &b, &c, &d, &g, &h }) v->assign ((size_t) maxResonators, 0);
         order.assign ((size_t) Molecule::maxAtoms, 0); g2.assign (order.size(), 0); h2.assign (order.size(), 0);
+        for (auto* v : { &gNext, &hNext, &driveL, &driveR, &loud }) v->assign ((size_t) maxResonators, 0);
+        for (auto* v : { &share_, &drive }) v->reserve (order.size()); way.reserve (order.size()); which.assign ((size_t) maxResonators, 0);
     }
     bool active() const { return mol != nullptr; }
     void stop() { mol = nullptr; last = lastR = 0; held = false; }
@@ -113,15 +158,17 @@ public:
 
     void start (const Molecule& molecule, const Settings& s, double f0, float velocity, double sampleRate, bool useBank, uint32_t randomSeed = 1)
     {
-        mol = &molecule; method = s.method; bank = useBank || method != MassSpring; sr = sampleRate; age = 0; last = lastR = 0; quiet = 0; excitation = s.excitation; held = excitation == Bow; releasedAt = 1e9; period = 1 / f0; seed = randomSeed * 2654435761u | 1u; noiseOld = noiseNew = noiseLow = 0;
+        mol = &molecule; method = s.method; bank = useBank || method != MassSpring || s.pull > 0; sr = sampleRate; age = 0; last = lastR = 0; quiet = 0; excitation = s.excitation; held = excitation == Bow; releasedAt = 1e9; period = 1 / f0; seed = randomSeed * 2654435761u | 1u; noiseOld = noiseNew = noiseLow = 0;
         i = mol->atomAt (s.strike); o = mol->atomAt (s.listen); o2 = s.listenRight < 0 ? o : mol->atomAt (s.listenRight);
-        s0 = fadeRate (s, 1); hf = s.damping * s.damping;
+        s0 = fadeRate (s, 1); hf = s.damping * s.damping; pull = s.pull; drift = s.drift;
+        strikeShares (molecule, i, s.width, share_); strikeModes (molecule, share_, drive); wide = strikeReach (s.width) >= 0.001f;
         character = s.character; slope = 1 / (2 * std::sin (pi * f0 / sr)); before = beforeR = 0;
         // Strike: a raised-cosine force pulse. Harder = shorter.
         pulseSeconds = strikeSeconds (s.hardness, f0);
         noiseCoeff = 1 - std::exp (-2 * pi * std::min (0.45 * sr, 400 * std::pow (45.0, (double) s.hardness)) / sr); // hardness: 400 Hz to 18 kHz
         swell = std::min (2.5, 1 / (1 - std::exp (-s0 * swellSeconds))); // push harder at first, so slow-ringing molecules still speak promptly, but not so hard that the high overtones screech
         listVibrations (f0); level = velocity * normalise (f0, g); levelR = o2 == o ? level : velocity * normalise (f0, h);
+        startMoving();
         if (bank) startResonators(); else startSprings (f0);
     }
 
@@ -131,8 +178,9 @@ public:
         for (int k = 0; k < num; ++k)
         {
             if (excitation == Noise) nextNoise();
+            if (moving) move();
             float y = bank ? tickResonators() : tickSprings();
-            const float yr = other; last = shape (y, before) * level; lastR = o2 == o ? last : shape (yr, beforeR) * levelR;
+            const float yr = other; last = shape (y, before) * level; lastR = same ? last : shape (yr, beforeR) * levelR;
             out[k] += last; if (right != nullptr) right[k] += lastR; peak = std::max (peak, std::max (std::abs (last), std::abs (lastR))); ++age;
         }
         quiet = peak < 1.0e-5f ? quiet + num : 0;
@@ -147,9 +195,10 @@ public:
     struct Plan { bool bank = true; double share = 0; };
     static constexpr double noteBudget = 0.07; static constexpr int maxResonators = 1700, maxHarmonics = 40;
     static int tubeResonators (double sr) { return std::min (1600, (int) (noteBudget / (sr * 0.5e-9))); }
-    static Plan plan (const Molecule& m, int method, double f0, double sr, bool allowBank)
+    static Plan plan (const Molecule& m, const Settings& s, double f0, double sr)
     {
-        const double bank = (method == Waveguide ? tubeResonators (sr) : m.m) * sr * 0.5e-9; if (method != MassSpring) return { true, bank };
+        const int method = s.method; const bool allowBank = s.allowBank;
+        const double bank = (method == Waveguide ? tubeResonators (sr) : m.m) * sr * (s.drift > 0 ? 0.7e-9 : 0.5e-9); if (method != MassSpring || s.pull > 0) return { true, bank }; // springs have the overtones they have, so pulling them needs resonators
         const double direct = m.e * sr * springSteps (m, f0, sr) * 0.7e-9; return allowBank && direct > noteBudget && bank < direct ? Plan { true, bank } : Plan { false, direct };
     }
     double share = 0;
@@ -185,15 +234,16 @@ public:
     void listVibrations (double f0)
     {
         count = 0; const int m = mol->m; const auto mm = (size_t) m; const double w1 = 2 * pi * f0 / sr, top = 0.9 * pi;
-        const float *Vi = mol->V.data() + (size_t) i * mm, *Vl = mol->V.data() + (size_t) o * mm, *Vr = mol->V.data() + (size_t) o2 * mm;
-        auto add = [&] (double w, double fade, double left, double right) { if (count >= maxResonators || w > top) return; const auto q = (size_t) count++; c[q] = (float) w; d[q] = (float) fade; g[q] = (float) left; h[q] = (float) right; };
+        const float *Vi = drive.data(), *Vl = mol->V.data() + (size_t) o * mm, *Vr = mol->V.data() + (size_t) o2 * mm;
+        // k: which vibration, or -1 for a harmonic itself. dl, dr: how strongly it is driven, so that gain = drive * its size at the listening atom
+        auto add = [&] (double w, double fade, double left, double right, int k, double dl, double dr) { if (count >= maxResonators || w > top) return; const auto q = (size_t) count++; which[q] = k; driveL[q] = (float) dl; driveR[q] = (float) dr; c[q] = (float) w; d[q] = (float) fade; g[q] = (float) left; h[q] = (float) right; };
         if (method != Waveguide)
         {
             const int steps = method == MassSpring ? springSteps (*mol, f0, sr) : 0; const double s1 = steps > 0 ? std::sin (w1 / (2 * steps)) : 0; // stepping through time bends mass-spring's high overtones slightly
             for (int k = 0; k < m; ++k)
             {
-                const double r2 = mol->lam[(size_t) k] / mol->lam[0], r = std::sqrt (r2), w = steps > 0 ? 2 * steps * std::asin (std::min (1.0, s1 * r)) : w1 * r; if (w > top) break;
-                add (w, s0 * (1 + hf * (r2 - 1)) * looseness (k), Vi[k] * Vl[k], Vi[k] * Vr[k]);
+                const double r2 = mol->lam[(size_t) k] / mol->lam[0], r = std::sqrt (r2), w = w1 * pulled (steps > 0 ? 2 * steps * std::asin (std::min (1.0, s1 * r)) / w1 : r, pull); if (w > top) break;
+                add (w, s0 * (1 + hf * (r2 - 1)) * looseness (k), Vi[k] * Vl[k], Vi[k] * Vr[k], k, Vi[k], Vi[k]);
             }
             return;
         }
@@ -203,18 +253,18 @@ public:
         auto joint = [this] (int k) { return 12.0 * (1 - std::cos (mol->theta (k))); };
         for (int k = 0; k < m; ++k) { order[(size_t) k] = k; b[(size_t) k] = (float) (std::abs (Vi[k]) * (std::abs (Vl[k]) + std::abs (Vr[k])) / (1 + joint (k))); }
         std::partial_sort (order.begin(), order.begin() + most, order.begin() + m, [this] (int x, int y) { return b[(size_t) x] > b[(size_t) y]; });
-        double sum[2] {}, big[2] {}; for (int q = 0; q < most; ++q) { const auto k = order[(size_t) q]; for (int side = 0; side < 2; ++side) { const double v = Vi[k] * (side ? Vr : Vl)[k]; sum[side] += 2 * v * v; big[side] = std::max (big[side], std::abs (v)); } }
-        double middle[2]; for (int side = 0; side < 2; ++side) middle[side] = std::max ({ 1.0 / mol->massTotal, 2.0 * big[side], 0.7 * std::sqrt (sum[side]) }); // the whole molecule moving as one: the harmonic itself, kept strong enough to carry the pitch
+        double sum[2] {}, big[2] {}, crowd[2] {}; for (int q = 0; q < most; ++q) { const auto k = order[(size_t) q]; for (int side = 0; side < 2; ++side) { const double v = Vi[k] * (side ? Vr : Vl)[k]; sum[side] += 2 * v * v; big[side] = std::max (big[side], std::abs (v)); if (mol->theta (k) < 0.19) crowd[side] += std::abs (v); } } // crowd: those within about half a semitone of the note, which blur into it and could drag it out of tune
+        double middle[2]; for (int side = 0; side < 2; ++side) middle[side] = std::max ({ 1.0 / mol->massTotal, 2.0 * big[side], 0.7 * std::sqrt (sum[side]), 1.5 * crowd[side] }); // the whole molecule moving as one: the harmonic itself, kept strong enough to carry the pitch
         // A real wave would take a cycle per bond to reach the listener, far too late on low notes. So the signs are chosen to have the vibrations
         // already spread out when the note starts: their sizes are the molecule's own, and together they begin at a moderate level.
-        for (int side = 0; side < 2; ++side) { double soFar = 0; auto& to = side ? h2 : g2; for (int q = 0; q < most; ++q) { const auto k = (size_t) order[(size_t) q]; const double v = std::abs (Vi[k] * (side ? Vr : Vl)[k]), way = 2 * soFar > 0.5 * std::sqrt (sum[side]) ? -1 : 1; soFar += way * v; to[(size_t) q] = (float) (way * v); } }
+        for (int side = 0; side < 2; ++side) { double soFar = 0; auto& to = side ? h2 : g2; for (int q = 0; q < most; ++q) { const auto k = (size_t) order[(size_t) q]; const double v = std::abs (Vi[k] * (side ? Vr : Vl)[k]), sign = 2 * soFar > 0.5 * std::sqrt (sum[side]) ? -1 : 1; soFar += sign * v; to[(size_t) q] = (float) (sign * v); } }
         for (int j = 1; j <= harmonics; ++j)
         {
             const double flip = std::cos (pi * j * j / harmonics) < 0 ? -1 : 1; // stops all the harmonics peaking at the same moment
-            add (j * w1, s0 * (1 + hf * (j * j - 1)), flip * middle[0], flip * middle[1]);
-            for (int q = 0; q < most; ++q) for (double way : { -1.0, 1.0 })
+            add (j * w1, s0 * (1 + hf * (j * j - 1)), flip * middle[0], flip * middle[1], -1, flip * middle[0], flip * middle[1]);
+            for (int q = 0; q < most; ++q) for (double side : { -1.0, 1.0 })
             {
-                const int k = order[(size_t) q]; const double r = j + way * mol->theta (k) / (2 * pi); add (r * w1, s0 * (1 + hf * std::max (0.0, r * r - 1) + joint (k)), flip * g2[(size_t) q], flip * h2[(size_t) q]);
+                const int k = order[(size_t) q]; const double r = j + side * (1 - pull) * mol->theta (k) / (2 * pi), push = flip * std::abs (Vi[k]); add (r * w1, s0 * (1 + hf * std::max (0.0, r * r - 1) + joint (k)), flip * g2[(size_t) q], flip * h2[(size_t) q], k, g2[(size_t) q] < 0 ? -push : push, h2[(size_t) q] < 0 ? -push : push);
             }
         }
     }
@@ -241,6 +291,42 @@ public:
         return (float) (0.2 / std::sqrt (std::max (sum, 0.05 * floor) + 1e-30)); // floor: don't boost near-silent positions
     }
 
+    //== Drift == The two listening points swap places and back, walking along the bonds. Between two atoms the sound is a blend of both.
+    // In mono, or with both at one atom, they walk to the struck atom and back instead.
+    void startMoving()
+    {
+        moving = false; same = o2 == o; if (drift <= 0) return;
+        way.find (*mol, o, same ? i : o2); if (way.path.size() < 2) return;
+        moving = true; segment = -1; const double w1 = 2 * pi / (period * sr);
+        for (size_t q = 0; q < (size_t) count; ++q) // roughly how loud each vibration comes out, to keep the level even along the way
+        {
+            const double w = c[q]; double x;
+            if (excitation == Bow) { const double j = std::max (1.0, std::round (w / w1)); const auto z = bowed (w, std::min (3.0, j * w1), d[q] / sr); x = strikeSpectrum (j * pulseSeconds / period) * std::hypot (z[0], z[1]); }
+            else { const double c1 = 1 - noiseCoeff; x = (excitation == Noise ? 1 / std::sqrt ((1 / burstSeconds + d[q]) * (1 + c1 * c1 - 2 * c1 * std::cos (w))) : strikeSpectrum (w * sr / (2 * pi) * pulseSeconds)) / std::sin (w); }
+            loud[q] = (float) std::pow (x * shapeGain (w), 2);
+        }
+        startL = loudness (o, driveL); startR = loudness (o2, driveR); move();
+    }
+    float sizeAt (const float* v, size_t q) const { return which[q] < 0 ? 1.f : method == Waveguide ? std::abs (v[which[q]]) : v[which[q]]; }
+    float loudness (int atom, const std::vector<float>& driven) const
+    {
+        const float* v = mol->V.data() + (size_t) atom * (size_t) mol->m; float sum = 0; for (size_t q = 0; q < (size_t) count; ++q) { const float x = driven[q] * sizeAt (v, q); sum += x * x * loud[q]; } return std::sqrt (sum) + 1e-30f;
+    }
+    // Gains for listening at one atom. Quiet atoms are turned up, but only to twice as loud. Returns that correction.
+    float listenAt (int atom, const std::vector<float>& driven, float from, std::vector<float>& to) const
+    {
+        const float* v = mol->V.data() + (size_t) atom * (size_t) mol->m; const float fix = std::min (2.f, from / loudness (atom, driven));
+        for (size_t q = 0; q < (size_t) count; ++q) to[q] = fix * driven[q] * sizeAt (v, q); return fix;
+    }
+    void move()
+    {
+        const auto& path = way.path;
+        const int steps = (int) path.size() - 1; const double x = steps * driftPosition (drift, age / sr); const int now = std::min (steps - 1, (int) x); blend = (float) (x - now);
+        if (now == segment) return; segment = now; const auto from = (size_t) now, back = (size_t) (steps - now);
+        l1 = path[from]; l2 = path[from + 1]; even[0] = listenAt (l1, driveL, startL, g); even[1] = listenAt (l2, driveL, startL, gNext);
+        if (! same) { r1 = path[back]; r2 = path[back - 1]; even[2] = listenAt (r1, driveR, startR, h); even[3] = listenAt (r2, driveR, startR, hNext); }
+    }
+
     //== Resonators ==
     void startResonators()
     {
@@ -257,7 +343,13 @@ public:
             #pragma clang fp reassociate(on)
            #endif
             for (int k = 0; k < count; ++k) s += x[k] * G[k];
-            if (o2 != o) for (int k = 0; k < count; ++k) s2 += x[k] * H[k];
+            if (! same) for (int k = 0; k < count; ++k) s2 += x[k] * H[k];
+            if (moving)
+            {
+                float t = 0, t2 = 0; const float *Gn = gNext.data(), *Hn = hNext.data(); for (int k = 0; k < count; ++k) t += x[k] * Gn[k];
+                if (! same) for (int k = 0; k < count; ++k) t2 += x[k] * Hn[k];
+                s += blend * (t - s); s2 += blend * (t2 - s2);
+            }
         }
         other = s2; return s;
     }
@@ -294,11 +386,13 @@ public:
             }
             const float mean = F / mol->massTotal; // no net push, so the molecule rings instead of drifting away
             for (int j = 0; j < n; ++j) v[j] += kLp * Lp[j] - kL * L[j] - kD * v[j] - mean;
-            v[i] += F / M[i];
+            if (! wide) v[i] += F / M[i]; else if (F != 0) for (int j = 0; j < n; ++j) v[j] += F * share_[(size_t) j] / M[j];
             for (int j = 0; j < n; ++j) u[j] += v[j];
             std::swap (c, d);
         }
-        other = a[(size_t) o2]; return a[(size_t) o];
+        if (! moving) { other = a[(size_t) o2]; return a[(size_t) o]; }
+        auto at = [this] (int p, int q, float ep, float eq) { const float x = ep * a[(size_t) p], y = eq * a[(size_t) q]; return x + blend * (y - x); };
+        other = same ? 0 : at (r1, r2, even[2], even[3]); return at (l1, l2, even[0], even[1]);
     }
 
     const Molecule* mol = nullptr;
@@ -309,6 +403,8 @@ public:
     uint32_t seed = 1; bool held = false; int excitation = Hit, o2 = 0;
     int method = 0, i = 0, o = 0, count = 0, os = 1; bool bank = true;
     long sub = 0, quiet = 0;
+    std::vector<float> share_, drive, driveL, driveR, gNext, hNext, loud; std::vector<int> which; PathFinder way; // share_: each atom's part of the push
+    double pull = 0; float drift = 0, blend = 0, startL = 1, startR = 1, even[4] {}; int segment = -1, l1 = 0, l2 = 0, r1 = 0, r2 = 0; bool wide = false, moving = false, same = true;
 };
 
 class Synth
@@ -324,8 +420,8 @@ public:
     }
     double noteOn (const Molecule& m, const Settings& s, int note, float velocity)
     {
-        double f0 = 440.0 * std::pow (2.0, (note - 69) / 12.0 + s.octaves), share = 0; auto plan = Voice::plan (m, s.method, f0, sr, s.allowBank);
-        while (plan.share > cpuBudget && f0 > 30) { f0 *= 0.5; plan = Voice::plan (m, s.method, f0, sr, s.allowBank); } // only possible when the bank is not allowed
+        double f0 = 440.0 * std::pow (2.0, (note - 69) / 12.0 + s.octaves), share = 0; auto plan = Voice::plan (m, s, f0, sr);
+        while (plan.share > cpuBudget && f0 > 30) { f0 *= 0.5; plan = Voice::plan (m, s, f0, sr); } // only possible when the bank is not allowed
         share = plan.share;
         for (;;)
         {

@@ -62,7 +62,16 @@ public:
                 g.drawImage (ball (m.element[(size_t) id], u[(size_t) id], p.fog), juce::Rectangle<float> (2 * p.radius, 2 * p.radius).withCentre (p.pos));
             }
         }
+        if (const float reach = mol::strikeReach (value ("width")); reach > 0.001f) // the patch a broad mallet covers
+        {
+            const auto& p = pts[(size_t) m.atomAt (value ("strike"))]; const float r = 1.5f * reach * perUnit * p.near; g.setGradientFill (juce::ColourGradient (strikeColour.withAlpha (0.28f), p.pos, strikeColour.withAlpha (0.f), p.pos.translated (r, 0), true)); g.fillEllipse (juce::Rectangle<float> (2 * r, 2 * r).withCentre (p.pos));
+        }
         for (auto& r : rings()) ring (g, r); // always visible, even from behind
+        if (ringing && walk.size() > 1) for (int side = 0; side < (walkBoth ? 2 : 1); ++side) // where the latest note is being listened to
+        {
+            const float at = (float) mol::driftPosition (walkDrift, now() - walkStart) * (float) (walk.size() - 1), x = side ? (float) (walk.size() - 1) - at : at; const auto k = (size_t) juce::jlimit (0, (int) walk.size() - 2, (int) x);
+            const auto a = pts[(size_t) walk[k]].pos, b = pts[(size_t) walk[k + 1]].pos; g.setColour (listenColour); g.fillEllipse (juce::Rectangle<float> (11, 11).withCentre (a + (b - a) * (x - (float) k)));
+        }
         g.setFont (look::font (13)); g.setColour (look::dim); g.drawText (hint, getLocalBounds().reduced (16, 8).removeFromBottom (24).withTrimmedRight (220), juce::Justification::centredLeft);
     }
 
@@ -116,7 +125,7 @@ public:
 
 private:
     using Matrix = std::array<float, 9>;
-    struct Point { juce::Point<float> pos; float depth = 0, radius = 1, fog = 1; };
+    struct Point { juce::Point<float> pos; float depth = 0, radius = 1, fog = 1, near = 1; };
     static constexpr int glowSteps = 12, fogSteps = 8; // glow -12..12
 
     static Matrix start() { return { 1, 0, 0, 0, 1, 0, 0, 0, 1 }; }
@@ -131,7 +140,9 @@ private:
     bool ready() const { return chosen() != nullptr; }
     const mol::Molecule& current() const { return *chosen(); }
 
-    static juce::Colour lit (juce::Colour base, float amount) { return base.interpolatedWith (amount > 0 ? plusColour : minusColour, std::tanh (1.4f * std::abs (amount))); }
+    static float glow (float amount) { return std::tanh (1.6f * lifted (amount)); }
+    static float lifted (float amount) { return std::pow (std::abs (amount), 0.65f); } // makes the most of faint waves, which have spread out over many atoms
+    static juce::Colour lit (juce::Colour base, float amount) { return base.interpolatedWith (amount > 0 ? plusColour : minusColour, glow (amount)); }
     static juce::Colour fogged (juce::Colour c, float fog) { return ink.interpolatedWith (c, fog); }
     // The rings marking where the molecule is struck and listened to. They can be dragged from atom to atom.
     struct Ring { juce::RangedAudioParameter* parameter; int atom; float radius; juce::Colour colour; const char* name; };
@@ -173,7 +184,7 @@ private:
     const juce::Image& ball (int element, float amount, float fog)
     {
         element = element == 7 ? 7 : std::min (element, 6); auto& set = balls[(size_t) element]; if (set.empty()) makeBalls ((size_t) element);
-        const float t = std::tanh (1.4f * std::abs (amount)); const int k = juce::roundToInt ((amount < 0 ? -t : t) * glowSteps), f = juce::jlimit (0, fogSteps - 1, juce::roundToInt (fog * fogSteps) - 1);
+        const float t = glow (amount); const int k = juce::roundToInt ((amount < 0 ? -t : t) * glowSteps), f = juce::jlimit (0, fogSteps - 1, juce::roundToInt (fog * fogSteps) - 1);
         return set[(size_t) (f * (2 * glowSteps + 1) + k + glowSteps)];
     }
     void project()
@@ -181,43 +192,54 @@ private:
         const auto& m = current();
         if (m.id != shown)
         {
-            shown = m.id; vibration.clear(); u.assign ((size_t) m.n, 0.f); size = 0.01f; bond = 0; float thick = 0;
-            for (size_t j = 0; j < (size_t) m.n; ++j) { const auto* x = &m.xyz[3 * j]; size = std::max (size, std::sqrt (x[0] * x[0] + x[1] * x[1] + x[2] * x[2])); thick = std::max (thick, std::abs (x[2])); }
+            shown = m.id; vibration.clear(); walk.clear(); u.assign ((size_t) m.n, 0.f); size = 0.01f; bond = 0; float thick = 0, tall = 0;
+            for (size_t j = 0; j < (size_t) m.n; ++j) { const auto* x = &m.xyz[3 * j]; size = std::max (size, std::sqrt (x[0] * x[0] + x[1] * x[1] + x[2] * x[2])); thick = std::max (thick, std::abs (x[2])); tall = std::max (tall, std::abs (x[1])); }
             for (size_t q = 0; q < (size_t) m.e; ++q) { const auto *a = &m.xyz[3 * (size_t) m.src[q]], *b = &m.xyz[3 * (size_t) m.dst[q]]; bond += std::sqrt ((a[0]-b[0])*(a[0]-b[0]) + (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2])) / (float) m.e; }
-            flat = thick < 0.1f * size;
+            flat = thick < 0.1f * size; thin = flat && tall < 0.1f * size; outward.assign (3 * (size_t) m.n, 0.f);
+            if (! flat) for (size_t j = 0; j < (size_t) m.n; ++j) // which way each atom moves: away from the middle of its own neighbourhood, so out of the surface or across the chain
+            {
+                float mid[3] {}, all = 0; const float* x = &m.xyz[3 * j]; auto* o = &outward[3 * j]; const float reach = 2.5f * bond;
+                for (size_t i = 0; i < (size_t) m.n; ++i) { const float* y = &m.xyz[3 * i]; const float d2 = (y[0]-x[0])*(y[0]-x[0]) + (y[1]-x[1])*(y[1]-x[1]) + (y[2]-x[2])*(y[2]-x[2]), w = d2 > 9 * reach * reach ? 0.f : std::exp (-0.5f * d2 / (reach * reach)); all += w; for (size_t c = 0; c < 3; ++c) mid[c] += w * y[c]; }
+                float len = 0; for (size_t c = 0; c < 3; ++c) { o[c] = x[c] - mid[c] / all; len += o[c] * o[c]; } len = std::sqrt (len) + 0.15f * bond; for (size_t c = 0; c < 3; ++c) o[c] /= len;
+            }
         }
         if (u.size() != (size_t) m.n) u.assign ((size_t) m.n, 0.f);
         const auto area = getLocalBounds().toFloat().reduced (20, 30); const auto c = area.getCentre(); const float scale = 0.94f * zoom * std::min (area.getWidth(), area.getHeight()) / 2 / size;
-        pts.resize ((size_t) m.n);
+        pts.resize ((size_t) m.n); perUnit = scale;
         for (size_t j = 0; j < (size_t) m.n; ++j)
         {
             std::array<float, 3> x { m.xyz[3 * j], m.xyz[3 * j + 1], m.xyz[3 * j + 2] };
-            if (move.getToggleState()) // sheets and chains flex like a drum skin; the rest swell in and out
+            if (move.getToggleState()) // flat sheets flex like a drum skin, and straight chains wave from side to side like a string
             {
-                const float by = 0.8f * bond * std::tanh (u[j]), len = std::sqrt (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]) + 1e-6f;
-                if (flat) x[2] += by; else for (auto& v : x) v += v / len * by;
+                const float by = (flat ? 1.6f : 0.8f) * bond * std::copysign (std::tanh (0.7f * lifted (u[j])), u[j]);
+                if (thin) x[1] += by; else if (flat) x[2] += by; else for (size_t c = 0; c < 3; ++c) x[c] += outward[3 * j + c] * by;
             }
             const auto& t = turn; const float X = t[0]*x[0]+t[1]*x[1]+t[2]*x[2], Y = t[3]*x[0]+t[4]*x[1]+t[5]*x[2], Z = t[6]*x[0]+t[7]*x[1]+t[8]*x[2];
             const float near = 3 * size / (3 * size - Z); auto& p = pts[j];
-            p.pos = { c.x + X * scale * near, c.y + Y * scale * near }; p.depth = Z; p.radius = juce::jmax (1.8f, (m.element[j] == 1 ? 0.2f : m.element[j] >= 4 ? 0.4f : 0.3f) * bond * scale * near); // small H, large S and P
+            p.pos = { c.x + X * scale * near, c.y + Y * scale * near }; p.depth = Z; p.near = near; p.radius = juce::jmax (1.8f, (m.element[j] == 1 ? 0.2f : m.element[j] >= 4 ? 0.4f : 0.3f) * bond * scale * near); // small H, large S and P
             p.fog = juce::jlimit (0.3f, 1.f, 0.7f + 0.35f * Z / size);
         }
+    }
+    void follow (const mol::Molecule& m, const mol::Strike& s) // the listeners' way through the molecule, exactly as the sound takes it
+    {
+        const int l = m.atomAt (s.settings.listen), r = s.settings.listenRight < 0 ? l : m.atomAt (s.settings.listenRight); walk.clear(); walkDrift = s.settings.drift; walkStart = s.seconds; walkBoth = l != r;
+        if (walkDrift > 0) { way.find (m, l, walkBoth ? r : s.atom); walk = way.path; }
     }
     void timerCallback() override
     {
         const juce::ScopedLock sl (lock);
         if (! ready()) { for (mol::Strike s; queue.pop (s);) {} if (shown != 0) { shown = 0; repaint(); } return; }
         const auto& m = current(); if (m.id != shown) { project(); repaint(); } // clears the old molecule's vibration
-        for (mol::Strike s; queue.pop (s);) if (s.molecule == m.id || s.ends) { vibration.add (m, s); ringing = true; }
-        const std::array<float, 5> v { value ("molecule"), value ("strike"), value ("listen"), value ("listenRight"), value ("stereo") };
+        for (mol::Strike s; queue.pop (s);) if (s.molecule == m.id || s.ends) { vibration.add (m, s); ringing = true; if (! s.ends) follow (m, s); }
+        const std::array<float, 6> v { value ("molecule"), value ("strike"), value ("listen"), value ("listenRight"), value ("stereo"), value ("width") };
         if (ringing || v != seen) { seen = v; repaint(); }
     }
 
     juce::AudioProcessorValueTreeState& state; StrikeQueue& queue; Finder finder; juce::CriticalSection& lock; 
     uint64_t shown = 0; mol::Vibration vibration; std::vector<float> u; std::vector<Point> pts;
     std::vector<std::pair<float, int>> order; std::array<std::vector<juce::Image>, 6 + 2> balls; // one set per element colour
-    std::array<float, 5> seen {}; juce::RangedAudioParameter* carried = nullptr;
+    std::array<float, 6> seen {}; std::vector<int> walk; mol::PathFinder way; std::vector<float> outward; float walkDrift = 0, perUnit = 1; double walkStart = 0; bool walkBoth = false; juce::RangedAudioParameter* carried = nullptr;
     const juce::String hint { "Click an atom to strike there. Drag the rings to move them, or drag anywhere else to turn." };
-    Matrix turn = start(); float zoom = 1, size = 1, bond = 1; bool flat = false, ringing = false; juce::Point<float> lastDrag;
+    Matrix turn = start(); float zoom = 1, size = 1, bond = 1; bool flat = false, thin = false, ringing = false; juce::Point<float> lastDrag;
     juce::TextButton reset { "Reset view" }; juce::ToggleButton move { "Move atoms" };
 };

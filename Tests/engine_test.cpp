@@ -1,4 +1,4 @@
-// Usage: engine_test <Resources folder> <molecule 0-22> <0 shape only, 1 real atoms>. Checks tuning, stability, level and CPU for every method x molecule.
+// Usage: engine_test <Resources folder> <molecule 0-29> <0 shape only, 1 real atoms>. Checks tuning, stability, level and CPU for every method x molecule.
 #include "../Source/PdbLoader.h"
 #include "../Source/Vibration.h"
 #include "../Source/Voicing.h"
@@ -19,9 +19,9 @@ static double tune (const std::vector<float>& x, double f0, double sr)
 }
 int main (int, char** v)
 {
-    const char* names[] { "graphene", "buckyball", "nanotube", "helicene", "chain", "lysozyme", "dendrimer", "diamond", "dna", "insulin", "collagen", "gfp", "olanzapine", "lsd", "serotonin", "hiv_protease", "covid_spike", "covid_envelope", "cyclodextrin", "carbon_ring", "salt", "ice", "hiv_capsid" }; const char* ms[] { "modal", "springs", "waveguide" };
-    std::vector<Molecule> M (23);
-    for (int k = 0; k < 23; ++k) { std::ifstream f (std::string (v[1]) + "/" + names[k] + ".mol", std::ios::binary); std::vector<char> d ((std::istreambuf_iterator<char> (f)), {}); M[(size_t) k].load (d.data(), std::atoi (v[3]) != 0); }
+    const char* names[] { "graphene", "buckyball", "nanotube", "helicene", "chain", "lysozyme", "dendrimer", "diamond", "dna", "insulin", "collagen", "gfp", "olanzapine", "lsd", "serotonin", "hiv_protease", "covid_spike", "covid_envelope", "cyclodextrin", "carbon_ring", "salt", "ice", "hiv_capsid", "mobius", "nanotorus", "zeolite", "dodecahedrane", "chlorophyll", "trna", "amyloid" }; const char* ms[] { "modal", "springs", "waveguide" };
+    std::vector<Molecule> M (30);
+    for (int k = 0; k < 30; ++k) { std::ifstream f (std::string (v[1]) + "/" + names[k] + ".mol", std::ios::binary); std::vector<char> d ((std::istreambuf_iterator<char> (f)), {}); M[(size_t) k].load (d.data(), std::atoi (v[3]) != 0); }
     const double sr = 48000; auto S = std::make_unique<Synth>(); int bad = 0;
     const int k = std::atoi (v[2]); for (int m = 0; m < 3; ++m)
     {
@@ -76,14 +76,45 @@ int main (int, char** v)
         std::vector<float> l (24000), r (24000); const auto t0 = std::chrono::steady_clock::now(); for (int p = 0; p < 24000; p += 480) S->render (l.data() + p, r.data() + p, 480); const double cpu = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * 200;
         int on = 0; for (auto& v : S->voices) on += v.active(); printf ("chord %-9s %d of 8 notes sounding, cpu %.0f%%%s\n", ms[m], on, cpu, on == 8 && pitch ? "" : "  BAD"); bad += on != 8 || ! pitch;
     }
-    // Picture: quiet before the strike, starts at the struck atom, stays bounded, fades out
+    // Picture: quiet before the strike, starts at the struck atom, travels outwards from atom to atom, stays bounded, fades out
+    for (int ex : { Hit, Bow })
     {
-        const auto& m = M[(size_t) k]; Strike s; s.atom = m.atomAt (.12f); s.seconds = 10; s.settings.decay = 1; Vibration vib; std::vector<float> u; vib.add (m, s);
+        const auto& m = M[(size_t) k]; Strike s; s.atom = m.atomAt (voicing (m).strike); s.seconds = 10; s.settings.decay = 1; s.settings.excitation = ex; Vibration vib; std::vector<float> u; vib.add (m, s);
         vib.update (m, 10, u); float zero = 0, top = 0; for (float x : u) zero = std::max (zero, std::abs (x));
-        vib.update (m, 10.03, u); int where = 0; for (int j = 0; j < m.n; ++j) if (std::abs (u[(size_t) j]) > std::abs (u[(size_t) where])) where = j;
-        for (int f = 0; f < 60; ++f) { vib.update (m, 10 + f / 60., u); for (float x : u) top = std::max (top, std::isfinite (x) ? std::abs (x) : 1e9f); }
-        const bool ended = ! vib.update (m, 13, u); const bool ok = zero < 1e-6f && std::abs (u[(size_t) where]) < 1 && top > .3f && top < 30 && ended;
-        printf ("picture    struck atom %d, first moves most at %d, brightest %.2f, fades out: %s\n", s.atom, where, top, ended ? "yes" : "NO"); bad += ! ok;
+        std::vector<int> hops ((size_t) m.n, -1), queue { s.atom }; hops[(size_t) s.atom] = 0; for (size_t q = 0; q < queue.size(); ++q) for (int e = m.first[(size_t) queue[q]]; e < m.first[(size_t) queue[q] + 1]; ++e) if (const int j = m.dst[(size_t) e]; hops[(size_t) j] < 0) { hops[(size_t) j] = hops[(size_t) queue[q]] + 1; queue.push_back (j); }
+        std::vector<std::vector<float>> film; std::vector<float> most ((size_t) m.n, 0.f); for (int f = 0; f <= 180; ++f) { vib.update (m, 10 + f / 60., u); film.push_back (u); for (size_t j = 0; j < u.size(); ++j) { most[j] = std::max (most[j], std::abs (u[j])); top = std::max (top, std::isfinite (u[j]) ? std::abs (u[j]) : 1e9f); } }
+        int where = 0; for (int j = 0; j < m.n; ++j) if (std::abs (film[1][(size_t) j]) > std::abs (film[1][(size_t) where])) where = j; // the first frame, as it is soon on its way
+        const double struck = std::abs (film[1][(size_t) s.atom]) / std::abs (film[1][(size_t) where]); // on a long chain the bump is many atoms wide, so its very top may sit a few along
+        std::vector<double> way ((size_t) m.n, 1e30); way[(size_t) s.atom] = 0; // how long a wave should take to each atom: quick along strong bonds, slow along weak ones and past heavy atoms
+        for (bool more = true; more;) { more = false; for (size_t e = 0; e < (size_t) m.e; ++e) { const auto i = (size_t) m.src[e], j = (size_t) m.dst[e]; const double z = way[i] + std::sqrt ((m.mass[i] + m.mass[j]) / 2 / m.k[e]); if (z < way[j] - 1e-9) { way[j] = z; more = true; } } }
+        double at = 0, far = 0, tt = 0, hh = 0, th = 0; std::vector<double> t; for (size_t j = 0; j < u.size(); ++j) { size_t f = 0; while (std::abs (film[f][j]) <= (ex == Bow ? .2f : .5f) * most[j]) ++f; /* bowed ripples build up over several swings */ t.push_back ((double) f / 60); at += t[j] / m.n; far += way[j] / (double) m.n; } // when the wave reaches each atom
+        for (size_t j = 0; j < u.size(); ++j) { tt += (t[j] - at) * (t[j] - at); hh += (way[j] - far) * (way[j] - far); th += (t[j] - at) * (way[j] - far); } const double follows = th / std::sqrt (tt * hh + 1e-30);
+        { // the wave must carry to the far end: how much the farthest atoms move, compared with the nearest
+            const size_t some = std::max<size_t> (1, u.size() * 15 / 100); double nearBy = 0, farOff = 0; for (size_t q = 0; q < some; ++q) for (size_t f = 90; f <= 180; ++f) /* once they have had time to cross */ { nearBy += std::pow (film[f][(size_t) queue[q]], 2); farOff += std::pow (film[f][(size_t) queue[u.size() - 1 - q]], 2); }
+            const double carried = std::sqrt (farOff / nearBy); if (ex == Bow) printf ("picture    bow carries %.0f%% to the far end\n", 100 * carried); if (ex == Bow && carried < .15) { ++bad; puts ("   PICTURE stays near the bow  BAD"); }
+        }
+        if (ex == Bow) { double lean = 0, size = 0; for (size_t j = 0; j < u.size(); ++j) { double sum = 0; for (size_t f = 120; f <= 180; ++f) { sum += film[f][j] / 61; size += std::abs (film[f][j]) / 61; } lean += std::abs (sum); } if (lean > .35 * size) { ++bad; printf ("   PICTURE LEANS to one side while bowed: %.2f  BAD\n", lean / size); } } // over whole swings, movement should average out
+        if (ex == Bow) { s.ends = true; s.seconds = 14; vib.add (m, s); } const bool ended = ! vib.update (m, 24, u), ok = zero < 1e-6f && (struck > .7 || ex == Bow) /* bowed movement is evened out, so there only the timing tells */ && follows > (ex == Hit ? .55 : .3) /* ripples reach tangled molecules by many ways at once */ && top > .3f && top < 40 && ended;
+        printf ("picture    %-6s struck atom starts at %.0f%% of the brightest, arrival follows distance %.2f, brightest %.2f, fades out: %s%s\n", ex == Hit ? "strike" : "bow", 100 * struck, follows, top, ended ? "yes" : "NO", ok ? "" : "  BAD"); bad += ! ok;
+    }
+    { // the picture follows the decay: a longer one rings on longer after a strike, carries bowed ripples further, and lingers longer once the bow is lifted
+        const auto& m = M[(size_t) k]; std::array<std::array<double, 3>, 3> r {}; const float decays[] { .15f, 1.f, 6.f };
+        std::vector<double> way ((size_t) m.n, 1e30); const int from = m.atomAt (voicing (m).strike); way[(size_t) from] = 0; for (bool more = true; more;) { more = false; for (size_t e = 0; e < (size_t) m.e; ++e) if (const double z = way[(size_t) m.src[e]] + 1; z < way[(size_t) m.dst[e]]) { way[(size_t) m.dst[e]] = z; more = true; } }
+        const double half = *std::max_element (way.begin(), way.end()) / 2;
+        for (size_t d = 0; d < 3; ++d)
+        {
+            auto size = [&] (Vibration& vib, double t0, bool farOnly) { double sum = 0, near = 1e-30; std::vector<float> u; for (int f = 0; f < 60; ++f) { vib.update (m, t0 + f / 60., u); for (size_t j = 0; j < u.size(); ++j) (farOnly && way[j] <= half ? near : sum) += u[j] * u[j] / 60 / m.n; } return farOnly ? std::sqrt (sum / near) : std::sqrt (sum); };
+            Strike s; s.atom = from; s.settings.decay = decays[d]; Vibration hit; hit.add (m, s); r[0][d] = size (hit, 1.5, false); s.settings.excitation = Bow; Vibration bow; bow.add (m, s); r[1][d] = size (bow, 3, true); s.ends = true; s.seconds = 5; bow.add (m, s); r[2][d] = size (bow, 6, false);
+        }
+        const char* what[] { "strike after 1.5 s", "bow reach", "bow lifted 1 s" }; for (size_t q = 0; q < 3; ++q) { const bool ok = q == 1 ? r[q][2] > 1.15 * r[q][0] /* tangled molecules are reached by many ways, so less evenly */ : r[q][0] < r[q][1] && r[q][1] < r[q][2] && r[q][2] > 1.4 * r[q][0]; printf ("picture at decay 0.15 / 1 / 6 s: %-18s %.2f %.2f %.2f%s\n", what[q], r[q][0], r[q][1], r[q][2], ok ? "" : "  BAD"); bad += ! ok; }
+    }
+    { // drift: the path is as short as can be, each step is a bond, and on the flat graphene sheet it runs straight
+        const auto& m = M[(size_t) k]; PathFinder p; float worst = 0; bool joined = true; for (int a = 0; a < m.n; a += 1 + m.n / 25) for (int b = 0; b < m.n; b += 1 + m.n / 23)
+        {
+            p.find (m, a, b); joined &= p.path.front() == a && p.path.back() == b && (int) p.path.size() == p.hops[(size_t) a] + 1; const float *A = &m.xyz[3 * (size_t) a], *B = &m.xyz[3 * (size_t) b]; const float dx = B[0] - A[0], dy = B[1] - A[1], len = std::hypot (dx, dy) + 1e-9f;
+            for (size_t q = 0; q + 1 < p.path.size(); ++q) { const int i = p.path[q], j = p.path[q + 1]; joined &= std::count (m.dst.begin() + m.first[(size_t) i], m.dst.begin() + m.first[(size_t) i + 1], j) == 1; const float *x = &m.xyz[3 * (size_t) i], *y = &m.xyz[3 * (size_t) j]; worst = std::max (worst, std::abs ((x[0] - A[0]) * dy - (x[1] - A[1]) * dx) / len / std::hypot (x[0] - y[0], x[1] - y[1], x[2] - y[2])); }
+        }
+        if (k == 0) printf ("drift path strays at most %.1f bond lengths from straight\n", worst); const bool ok = joined && (k != 0 || worst < 2); if (! ok) puts ("   PATH BAD"); bad += ! ok;
     }
     // Excitations: level, tuning, held notes stay up and end after release. Then stereo. Then folding.
     const auto& base = M[(size_t) k]; auto top = [] (const std::vector<float>& x, size_t from, size_t to) { double p = 0; for (size_t q = from; q < to; ++q) p = std::isfinite (x[q]) ? std::max (p, (double) std::abs (x[q])) : 1e9; return p; };
@@ -117,6 +148,21 @@ int main (int, char** v)
             if (! ok) { ++bad; printf ("   VOICE level: %s excitation %d note %d: %.3f %.3f\n", ms[m], ex, note, a, b); }
         }
         Settings s; s.character = 1; s.octaves = -1; S->prepare (sr); const double lower = S->noteOn (base, s, 60, 1); bad += std::abs (lower - 130.8128) > .01;
+    }
+    // Strike width, harmonic pull and drift: level and tuning at every setting, alone and together
+    for (int m = 0; m < 3; ++m) for (int ex : { Hit, Noise, Bow }) for (int what = 0; what < 7; ++what)
+    {
+        const float table[7][3] { { .3f, 0, 0 }, { 1, 0, 0 }, { 0, .5f, 0 }, { 0, 1, 0 }, { 0, 0, .3f }, { 0, 0, 1 }, { .5f, .7f, .7f } }; const auto w = voicing (base); Settings s; s.method = m; s.excitation = ex; s.character = 1; s.strike = w.strike; s.listen = w.listen; s.listenRight = w.listenRight; s.hardness = w.hardness; s.decay = 2; s.damping = w.damping; s.width = table[what][0]; s.pull = table[what][1]; s.drift = table[what][2];
+        S->prepare (sr); std::vector<float> l (48000), r (48000); const double f0 = S->noteOn (base, s, 60, 1); const auto t0 = std::chrono::steady_clock::now(); S->render (l.data(), r.data(), 48000); const double cpu = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() * 100, a = top (l, 0, 48000), b = top (r, 0, 48000), t = tune (l, f0, sr);
+        const bool ok = a > .05 && a < 2.5 && b > .05 && b < 2.5 && (what > 3 || k == 0 || ex == Noise || std::abs (t) <= 6); if (! ok || (what == 5 && ex == Hit)) printf ("%s width %.1f pull %.1f drift %.1f %s excitation %d: %.2f %.2f, %+.0fc, cpu %.1f%%\n", ok ? "controls  " : "   CONTROLS BAD", s.width, s.pull, s.drift, ms[m], ex, a, b, t, cpu); bad += ! ok;
+    }
+    { // width: direct springs and resonators agree on a broad strike. Drift: springs and resonators agree while the listeners move
+        for (int what = 0; what < 2; ++what) { std::array<std::vector<float>, 2> x; for (int m = 0; m < 2; ++m) { Settings s; s.method = m; s.hardness = 0; s.damping = .3f; s.allowBank = false; (what ? s.drift : s.width) = .6f; s.listenRight = .4f; x[(size_t) m].resize (4800); S->prepare (sr); S->noteOn (base, s, 48, 1); S->render (x[(size_t) m].data(), 4800); }
+          double ab = 0, aa = 0, bb = 0; for (size_t q = 0; q < 4800; ++q) { ab += x[0][q] * x[1][q]; aa += x[0][q] * x[0][q]; bb += x[1][q] * x[1][q]; } const double like = ab / std::sqrt (aa * bb); printf ("%s: springs agree with resonators %.3f\n", what ? "drift" : "width", like); bad += like < .95; }
+        // full pull: everything lands on a whole multiple of the note
+        Settings s; s.pull = 1; s.decay = 3; s.hardness = .8f; s.character = 1; S->prepare (sr); const double f0 = S->noteOn (base, s, 60, 1); std::vector<float> x (48000); S->render (x.data(), 48000); double near = 0, all = 0;
+        for (double f = f0 * .3; f < f0 * 10.5; f += f0 / 40) { double re = 0, im = 0; const double w = 2 * pi * f / sr, cs = std::cos (w), sn = std::sin (w); double c = 1, d = 0; for (size_t q = 9600; q < 48000; ++q) { const double h = .5 - .5 * std::cos (2 * pi * (double) (q - 9600) / 38400); re += h * c * x[q]; im += h * d * x[q]; const double t = c * cs - d * sn; d = c * sn + d * cs; c = t; } const double p = re * re + im * im, r = f / f0; all += p; if (std::abs (r - std::round (r)) < .05 && r > .8) near += p; }
+        printf ("full pull: energy on the harmonics %.1f%%\n", 100 * near / all); bad += near / all < .98;
     }
     if (base.folds())
     {

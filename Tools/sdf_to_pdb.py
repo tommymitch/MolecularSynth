@@ -1,8 +1,8 @@
 """Turns a PubChem 3D SDF file into a PDB file. Usage: sdf_to_pdb.py <in.sdf> <out.pdb> <name> <expected formula, e.g. C17H20N4S> [source]"""
 import collections, re, sys
 L = open(sys.argv[1]).read().split("\n"); n, b = int(L[3][:3]), int(L[3][3:6])
-A = [(float(l[:10]), float(l[10:20]), float(l[20:30]), l[31:34].strip()) for l in L[4:4 + n]]
-have = collections.Counter(a[3] for a in A); want = {e: int(k or 1) for e, k in re.findall(r"([A-Z][a-z]?)(\d*)", sys.argv[4])}
+A = [(float(l[:10]), float(l[10:20]), float(l[20:30]), l[31:34].strip().upper()) for l in L[4:4 + n]]
+have = collections.Counter(a[3] for a in A); want = {e.upper(): int(k or 1) for e, k in re.findall(r"([A-Z][a-z]?)(\d*)", sys.argv[4])}
 assert have == want, (have, want)
 near = collections.defaultdict(list)
 for l in L[4 + n:4 + n + b]: i, j = int(l[:3]), int(l[3:6]); near[i].append(j); near[j].append(i)

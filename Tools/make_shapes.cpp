@@ -1,4 +1,4 @@
-// Makes the built-in molecules that are worked out rather than loaded: a carbon ring, salt, ice and the HIV capsid.
+// Makes the built-in molecules that are worked out rather than loaded: a carbon ring, salt, ice, the HIV capsid, a Mobius strip, a carbon doughnut and a zeolite.
 // Usage: make_shapes <Tools folder> <Resources folder>
 #include "write_mol.h"
 #include <random>
@@ -41,5 +41,31 @@ int main (int, char** v)
         std::ifstream f (tools + "/capsid_centres.txt"); Structure s; s.note = "one point per ring of proteins"; std::string l; std::set<std::pair<int, int>> links; int k = 0;
         while (std::getline (f, l)) { std::istringstream t (l); double x, y, z; int size, j; t >> x >> y >> z >> size; add (s, size == 5 ? P_ : C, x, y, z, 12.011f * (float) size); while (t >> j) links.insert ({ std::min (k, j), std::max (k, j) }); ++k; }
         for (auto& q : links) s.bonds.push_back ({ q.first, q.second, 310 }); writeMol (s, out + "/hiv_capsid.mol");
+    }
+    // Graphene bent round: a repeating block of four atoms, 4.26 by 2.46 A. "same" says which place on the flat sheet a point past the edge comes back to.
+    auto sheet = [&] (int across, int rows, auto place, auto same, const std::string& name)
+    {
+        Structure s; s.note = "sheet"; const double x0[] { 0, 2.84, .71, 2.13 }; std::vector<std::array<double, 2>> flat; std::map<std::pair<long, long>, int> at; auto key = [] (double x, double y) { return std::make_pair (std::lround (x * 100), std::lround (y * 100)); };
+        for (int k = 0; k < across; ++k) for (int y = 0; y < rows; ++y) for (int q = 0; q < 2; ++q) { const double x = 4.26 * k + x0[y % 2 * 2 + q], h = 1.23 * y; at[key (x, h)] = s.size(); flat.push_back ({ x, h }); const P p = place (x, h); add (s, C, p.x, p.y, p.z); }
+        std::set<std::pair<int, int>> links; for (int i = 0; i < s.size(); ++i) for (double dx : { -1.42, -.71, .71, 1.42 }) for (double dy : { -1.23, 0., 1.23 }) if ((std::abs (dx) > 1) == (dy == 0))
+        { const auto to = same (flat[(size_t) i][0] + dx, flat[(size_t) i][1] + dy); const auto f = at.find (key (to[0], to[1])); if (f != at.end()) links.insert ({ std::min (i, f->second), std::max (i, f->second) }); }
+        std::vector<int> degree ((size_t) s.size(), 0); for (auto& l : links) { s.bonds.push_back ({ l.first, l.second, 469 }); ++degree[(size_t) l.first]; ++degree[(size_t) l.second]; }
+        printf ("%s: from %d to %d bonds per atom\n", name.c_str(), *std::min_element (degree.begin(), degree.end()), *std::max_element (degree.begin(), degree.end())); writeMol (s, out + "/" + name);
+    };
+    { // a ribbon joined to itself after half a turn, so that it has one side and one edge
+        const int across = 24, rows = 11; const double L = 4.26 * across, middle = 1.23 * (rows - 1) / 2, R = L / (2 * mol::pi);
+        sheet (across, rows, [=] (double x, double y) { const double a = 2 * mol::pi * x / L, t = y - middle, r = R + t * std::cos (a / 2); return P { r * std::cos (a), r * std::sin (a), t * std::sin (a / 2) }; },
+               [=] (double x, double y) { return x < -.01 ? std::array<double, 2> { x + L, 2 * middle - y } : x > L - .01 ? std::array<double, 2> { x - L, 2 * middle - y } : std::array<double, 2> { x, y }; }, "mobius.mol");
+    }
+    { // a carbon tube bent round until its ends meet
+        const int round = 4, rows = 72; const double W = 4.26 * round, L = 1.23 * rows, r = W / (2 * mol::pi), R = L / (2 * mol::pi);
+        sheet (round, rows, [=] (double x, double y) { const double a = 2 * mol::pi * y / L, b = 2 * mol::pi * x / W, q = R + r * std::cos (b); return P { q * std::cos (a), q * std::sin (a), r * std::sin (b) }; },
+               [=] (double x, double y) { return std::array<double, 2> { x < -.01 ? x + W : x > W - .01 ? x - W : x, y < -.01 ? y + L : y > L - .01 ? y - L : y }; }, "nanotorus.mol");
+    }
+    { // sodalite, a zeolite: silicon at the corners of cages that share their walls, with an oxygen on every edge
+        Structure s; s.note = "crystal"; const int Si = mol::pdb::findElement ("SI"); const double a = 8.9; std::vector<P> at; std::set<std::array<int, 3>> seen; // positions in quarters of a cell
+        for (int x = 0; x <= 8; ++x) for (int y = 0; y <= 8; ++y) for (int z = 0; z <= 8; ++z) { const std::array<int, 3> m { x % 4, y % 4, z % 4 }; int none = 0, half = 0, quarter = 0; for (int v : m) { none += v == 0; half += v == 2; quarter += v % 2; } if (none == 1 && half == 1 && quarter == 1) { at.push_back ({ x * a / 4, y * a / 4, z * a / 4 }); add (s, Si, at.back().x, at.back().y, at.back().z); } }
+        const int silicon = s.size(); for (int i = 0; i < silicon; ++i) for (int j = i + 1; j < silicon; ++j) if (const P p = at[(size_t) i], q = at[(size_t) j]; len (sub (p, q)) < 3.3) { const int o = add (s, O, (p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2); s.bonds.push_back ({ i, o, 230 }); s.bonds.push_back ({ o, j, 230 }); }
+        writeMol (mol::pdb::largestPiece (s), out + "/zeolite.mol");
     }
 }

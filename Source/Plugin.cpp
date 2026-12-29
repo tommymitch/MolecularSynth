@@ -29,10 +29,17 @@ static const std::vector<Entry> library {
     { "Carbon ring", BinaryData::carbon_ring_mol, "60 carbon atoms in a loop" },
     { "Salt", BinaryData::salt_mol, "a crystal of sodium and chlorine" },
     { "Ice", BinaryData::ice_mol, "96 water molecules locked in place" },
-    { "HIV capsid", BinaryData::hiv_capsid_mol, "the virus's shell: one point for each ring of proteins" } };
+    { "HIV capsid", BinaryData::hiv_capsid_mol, "the virus's shell: one point for each ring of proteins" },
+    { "Mobius strip", BinaryData::mobius_mol, "a carbon ribbon with half a twist: one side, one edge" },
+    { "Carbon doughnut", BinaryData::nanotorus_mol, "a carbon tube bent round to meet itself" },
+    { "Zeolite", BinaryData::zeolite_mol, "a sponge of tiny cages, made of silicon and oxygen" },
+    { "Dodecahedrane", BinaryData::dodecahedrane_mol, "twenty carbon atoms in a twelve-sided ball" },
+    { "Chlorophyll", BinaryData::chlorophyll_mol, "what makes leaves green: a ring round magnesium, with a long tail" },
+    { "Transfer RNA", BinaryData::trna_mol, "a strand folded into an L, which reads the genetic code" },
+    { "Amyloid fibril", BinaryData::amyloid_mol, "five stacked strands, as found in Alzheimer's disease" } };
 static const int loadedIndex = 9;
 static const std::vector<std::pair<const char*, std::vector<int>>> menu {
-    { "Carbon", { 0, 2, 1, 3 } }, { "Crystals", { 7, 21, 22 } }, { "Chains, rings and branches", { 4, 20, 19, 6 } }, { "Brain chemistry", { 15, 14, 13 } }, { "Proteins", { 10, 11, 5, 12 } }, { "Viruses", { 23, 16, 17, 18 } }, { "DNA", { 8 } }, { "Your own", { 9 } } };
+    { "Carbon", { 0, 2, 1, 27, 3, 24, 25 } }, { "Crystals", { 7, 21, 22, 26 } }, { "Chains, rings and branches", { 4, 20, 19, 6 } }, { "Brain chemistry", { 15, 14, 13 } }, { "Proteins", { 10, 11, 5, 12, 30 } }, { "Viruses", { 23, 16, 17, 18 } }, { "DNA and RNA", { 8, 29 } }, { "Plants", { 28 } }, { "Your own", { 9 } } };
 static juce::StringArray moleculeNames() { juce::StringArray n; for (auto& e : library) n.add (e.name); return n; }
 
 // Every molecule as a pure shape (all atoms and bonds alike), and again with real masses and bond strengths.
@@ -48,10 +55,10 @@ public:
     Processor() : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo())), state (*this, nullptr, "state", layout())
     {
         molecules();
-        for (auto* id : { "method", "molecule", "strike", "listen", "decay", "damping", "hardness", "gain", "realAtoms", "listenRight", "stereo", "excitation", "fold", "sizeTuning" }) raw[id] = state.getRawParameterValue (id);
+        for (auto* id : { "method", "molecule", "strike", "listen", "decay", "damping", "hardness", "gain", "realAtoms", "listenRight", "stereo", "excitation", "fold", "sizeTuning", "width", "pull", "drift" }) raw[id] = state.getRawParameterValue (id);
         method = raw["method"]; molecule = raw["molecule"]; strike = raw["strike"]; listen = raw["listen"];
         decay = raw["decay"]; damping = raw["damping"]; hardness = raw["hardness"]; gain = raw["gain"]; realAtoms = raw["realAtoms"];
-        listenRight = raw["listenRight"]; stereo = raw["stereo"]; excitation = raw["excitation"]; fold = raw["fold"]; sizeTuning = raw["sizeTuning"]; startTimerHz (30);
+        listenRight = raw["listenRight"]; stereo = raw["stereo"]; excitation = raw["excitation"]; fold = raw["fold"]; sizeTuning = raw["sizeTuning"]; width = raw["width"]; pull = raw["pull"]; drift = raw["drift"]; startTimerHz (30);
     }
     static juce::AudioProcessorValueTreeState::ParameterLayout layout()
     {
@@ -65,7 +72,8 @@ public:
                  std::make_unique<juce::AudioParameterBool> (ID { "realAtoms", 1 }, "Real atoms", true),
                  std::make_unique<F> (ID { "listenRight", 2 }, "Listen right", R (0, 1), v.listenRight), std::make_unique<juce::AudioParameterBool> (ID { "stereo", 2 }, "Stereo", true),
                  std::make_unique<C> (ID { "excitation", 2 }, "Excitation", excitationNames, 0), std::make_unique<F> (ID { "fold", 2 }, "Fold", R (0, 1), 1.f),
-                 std::make_unique<juce::AudioParameterBool> (ID { "sizeTuning", 3 }, "Size tuning", false) };
+                 std::make_unique<juce::AudioParameterBool> (ID { "sizeTuning", 3 }, "Size tuning", false),
+                 std::make_unique<F> (ID { "width", 4 }, "Strike width", R (0, 1), 0.f), std::make_unique<F> (ID { "pull", 4 }, "Harmonic pull", R (0, 1), 0.f), std::make_unique<F> (ID { "drift", 4 }, "Drift", R (0, 1), 0.f) };
     }
     void prepareToPlay (double sr, int) override
     {
@@ -89,7 +97,7 @@ public:
             if (msg.isNoteOn())
             {
                 mol::Settings s; s.method = (int) method->load(); s.strike = strike->load(); s.listen = listen->load();
-                s.decay = decay->load(); s.damping = damping->load(); s.hardness = hardness->load(); s.excitation = (int) excitation->load();
+                s.decay = decay->load(); s.damping = damping->load(); s.hardness = hardness->load(); s.excitation = (int) excitation->load(); s.width = width->load(); s.pull = pull->load(); s.drift = drift->load();
                 s.listenRight = right != nullptr && stereo->load() > 0.5f ? listenRight->load() : -1.f;
                 const auto* found = find ((int) molecule->load(), realAtoms->load() > 0.5f); if (found == nullptr) continue; // no file loaded yet
                 const auto& m3 = *found;
@@ -242,7 +250,7 @@ private:
     }
     std::unique_ptr<mol::Pair> loaded; juce::String loadedName, loadedNote, problem; bool busy = false; juce::uint32 problemUntil = 0; int loads = 0;
     std::map<juce::String, std::atomic<float>*> raw;
-    std::atomic<float> *method, *molecule, *strike, *listen, *decay, *damping, *hardness, *gain, *realAtoms, *listenRight, *stereo, *excitation, *fold, *sizeTuning;
+    std::atomic<float> *method, *molecule, *strike, *listen, *decay, *damping, *hardness, *gain, *realAtoms, *listenRight, *stereo, *excitation, *fold, *sizeTuning, *width, *pull, *drift;
     juce::SmoothedValue<float> level;
     mol::Synth synth;
     juce::ThreadPool pool { 1 }; // last, so that it stops first
@@ -274,11 +282,13 @@ public:
         excitation.setTooltips ({ "One hit", "A short burst of noise", "Keeps sounding while the key is held" });
         struct Knob { const char *id, *name, *tip; juce::Colour colour; };
         const Knob all[] { { "hardness", "Hardness", "Soft and dull to hard and bright", look::excite }, { "fold", "Fold", "Loosens the links that hold a protein or DNA in shape", look::molecule }, { "decay", "Decay", "How long the lowest vibration rings", look::ringing },
-                           { "damping", "Damping", "How much sooner high overtones die away", look::ringing }, { "gain", "Volume", "", look::listen } };
-        for (size_t k = 0; k < 5; ++k)
+                           { "damping", "Damping", "How much sooner high overtones die away", look::ringing }, { "gain", "Volume", "", look::listen },
+                           { "width", "Width", "From a sharp tap on one atom to a broad mallet that pushes a whole region", look::excite }, { "pull", "Harmonic", "Pulls the overtones onto true harmonics, so that chords blend", look::ringing },
+                           { "drift", "Drift", "The listening points swap places and back as each note rings, walking along the bonds. Higher is faster.", look::listen } };
+        for (size_t k = 0; k < knobs.size(); ++k)
         {
             auto& s = knobs[k]; addAndMakeVisible (s); /* first, so that it takes on the style */ s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag); s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 18); s.setColour (juce::Slider::rotarySliderFillColourId, all[k].colour); s.setTooltip (all[k].tip);
-            links[k] = std::make_unique<Slide> (p.state, all[k].id, s); const bool percent = k < 2 || k == 3; if (auto* q = p.state.getParameter (all[k].id)) s.setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
+            links[k] = std::make_unique<Slide> (p.state, all[k].id, s); const bool percent = k < 2 || k == 3 || k > 4; if (auto* q = p.state.getParameter (all[k].id)) s.setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
             s.textFromValueFunction = [k, percent] (double x) { return percent ? juce::String (juce::roundToInt (x * 100)) + "%" : k == 2 ? juce::String (x, x < 1 ? 2 : 1) + " s" : juce::String (std::abs (x) < 0.05 ? 0.0 : x, 1) + " dB"; };
             s.valueFromTextFunction = [percent] (const juce::String& t) { return t.getDoubleValue() / (percent ? 100 : 1); }; s.updateText();
             labels[k].setText (all[k].name, juce::dontSendNotification); labels[k].setFont (look::font (14)); labels[k].setJustificationType (juce::Justification::centred); addAndMakeVisible (labels[k]);
@@ -286,7 +296,7 @@ public:
         knobs[1].setComponentID ("foldKnob");
         using K = juce::MidiKeyboardComponent; keys.setColour (K::whiteNoteColourId, juce::Colour (0xffc9d0d7)); keys.setColour (K::blackNoteColourId, juce::Colour (0xff232a31)); keys.setColour (K::keySeparatorLineColourId, look::ink); keys.setColour (K::shadowColourId, juce::Colours::transparentBlack);
         keys.setColour (K::keyDownOverlayColourId, look::excite); keys.setColour (K::mouseOverKeyOverlayColourId, look::excite.withAlpha (0.35f)); keys.setColour (K::textLabelColourId, juce::Colour (0xff4a545e)); keys.setAvailableRange (24, 96); keys.setScrollButtonsVisible (false);
-        timerCallback(); startTimerHz (12); setResizable (true, true); setResizeLimits (960, 600, 1900, 1400); setSize (1020, 740);
+        timerCallback(); startTimerHz (12); setResizable (true, true); setResizeLimits (1080, 600, 1900, 1400); setSize (1140, 760);
     }
     ~Editor() override { setLookAndFeel (nullptr); }
     void paint (juce::Graphics& g) override
@@ -304,12 +314,12 @@ public:
         auto r = getLocalBounds(); keys.setBounds (r.removeFromBottom (72)); keys.setKeyWidth ((float) getWidth() / 43.f); panel = r.removeFromBottom (142);
         auto top = r.removeFromTop (70).reduced (16, 0).withTrimmedTop (12); method.setBounds (top.removeFromRight (310).withHeight (32)); top.removeFromRight (12); load.setBounds (top.removeFromRight (78).withHeight (32));
         next.setBounds (top.removeFromRight (30).withHeight (32)); back.setBounds (top.removeFromRight (30).withHeight (32)); top.removeFromRight (8); molecule.setBounds (top.removeFromTop (34)); caption.setBounds (top.removeFromTop (20)); view.setBounds (r);
-        auto p = panel.reduced (16, 12); const float share[] { 0.29f, 0.27f, 0.23f, 0.21f }; const int w = p.getWidth(); for (size_t k = 0; k < 4; ++k) { auto g = p.removeFromLeft (juce::roundToInt ((float) w * share[k])); if (k > 0) g.removeFromLeft (16); if (k < 3) g.removeFromRight (16); groups[k] = g; }
+        auto p = panel.reduced (16, 12); const float share[] { 0.31f, 0.21f, 0.26f, 0.22f }; const int w = p.getWidth(); for (size_t k = 0; k < 4; ++k) { auto g = p.removeFromLeft (juce::roundToInt ((float) w * share[k])); if (k > 0) g.removeFromLeft (16); if (k < 3) g.removeFromRight (16); groups[k] = g; }
         auto knob = [this] (size_t k, juce::Rectangle<int> a) { labels[k].setBounds (a.removeFromTop (20)); knobs[k].setBounds (a); }; auto g = groups;
-        knob (0, g[0].removeFromRight (84)); g[0].removeFromTop (44); excitation.setBounds (g[0].removeFromTop (32).withTrimmedRight (8));
-        knob (1, g[1].removeFromRight (84)); g[1].removeFromTop (34); real.setBounds (g[1].removeFromTop (24)); g[1].removeFromTop (6); sizes.setBounds (g[1].removeFromTop (24));
-        g[2].removeFromLeft (36); knob (2, g[2].removeFromLeft (g[2].getWidth() / 2)); knob (3, g[2]);
-        knob (4, g[3].removeFromRight (84)); g[3].removeFromTop (48); stereo.setBounds (g[3].removeFromTop (24));
+        knob (5, g[0].removeFromRight (72)); knob (0, g[0].removeFromRight (72)); g[0].removeFromTop (44); excitation.setBounds (g[0].removeFromTop (32).withTrimmedRight (8));
+        knob (1, g[1].removeFromRight (72)); g[1].removeFromTop (34); real.setBounds (g[1].removeFromTop (24)); g[1].removeFromTop (6); sizes.setBounds (g[1].removeFromTop (24));
+        g[2].removeFromLeft (36); knob (2, g[2].removeFromLeft (g[2].getWidth() / 3)); knob (3, g[2].removeFromLeft (g[2].getWidth() / 2)); knob (6, g[2]);
+        knob (4, g[3].removeFromRight (72)); knob (7, g[3].removeFromRight (72)); g[3].removeFromTop (48); stereo.setBounds (g[3].removeFromTop (24));
     }
     bool isInterestedInFileDrag (const juce::StringArray& f) override { return f.size() == 1 && juce::File (f[0]).hasFileExtension ("pdb;ent"); }
     void filesDropped (const juce::StringArray& f, int, int) override { proc.loadFile (juce::File (f[0])); }
@@ -327,8 +337,8 @@ private:
     look::Style style; Processor& proc; std::unique_ptr<juce::FileChooser> chooser; juce::TooltipWindow tips { this, 600 };
     using Slide = juce::AudioProcessorValueTreeState::SliderAttachment; using Button = juce::AudioProcessorValueTreeState::ButtonAttachment;
     MoleculeView view; look::Keys keys; juce::ComboBox molecule; look::Choice method, excitation; juce::Label caption; juce::TextButton load { "Load file" }, back { "<" }, next { ">" }; juce::ToggleButton real { "Real atoms" }, sizes { "Size tuning" }, stereo { "Stereo" };
-    std::array<juce::Slider, 5> knobs; std::array<juce::Label, 5> labels; std::array<juce::Rectangle<int>, 4> groups; juce::Rectangle<int> panel; bool started = false;
-    std::unique_ptr<juce::ParameterAttachment> moleculeLink; std::unique_ptr<Button> realLink, stereoLink, sizeLink; std::array<std::unique_ptr<Slide>, 5> links;
+    std::array<juce::Slider, 8> knobs; std::array<juce::Label, 8> labels; std::array<juce::Rectangle<int>, 4> groups; juce::Rectangle<int> panel; bool started = false;
+    std::unique_ptr<juce::ParameterAttachment> moleculeLink; std::unique_ptr<Button> realLink, stereoLink, sizeLink; std::array<std::unique_ptr<Slide>, 8> links;
 };
 
 juce::AudioProcessorEditor* Processor::createEditor() { return new Editor (*this); }
